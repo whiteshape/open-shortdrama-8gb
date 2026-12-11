@@ -1,0 +1,57 @@
+{
+  "1": {
+    "inputs": {
+      "file": "to-upscale.mp4"
+    },
+    "class_type": "LoadVideo"
+  },
+  "2": {
+    "inputs": {
+      "video": ["1", 0]
+    },
+    "class_type": "GetVideoComponents"
+  },
+  "3": {
+    "inputs": {
+      "model_name": "4xNomosWebPhoto_RealPLKSR.safetensors"
+    },
+    "class_type": "UpscaleModelLoader"
+  },
+  "4": {
+    "inputs": {
+      "upscale_model": ["3", 0],
+      "image": ["2", 0]
+    },
+    "class_type": "ImageUpscaleWithModel"
+  },
+  "5": {
+    "inputs": {
+      "image": ["4", 0],
+      "upscale_method": "lanczos",
+      "width": 1920,
+      "height": 1080,
+      "crop": "center"
+    },
+    "class_type": "ImageScale"
+  },
+  "6": {
+    "inputs": {
+      "images": ["5", 0],
+      "audio": ["2", 1],
+      "fps": ["2", 2],
+      "bit_depth": 8
+    },
+    "class_type": "CreateVideo"
+  },
+  "7": {
+    "inputs": {
+      "video": ["6", 0],
+      "filename_prefix": "H3/Upscaled1080p",
+      "format": "mp4",
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 14.0
+    },
+    "class_type": "SaveVideo"
+  }
+}

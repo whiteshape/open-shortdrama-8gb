@@ -1,0 +1,107 @@
+{
+  "job_name": "example-conflict-confrontation",
+  "preset": "9x16-576x1024",
+  "tone": "neutral",
+  "audio_mode": "tts_external",
+  "length": 124,
+  "steps": 8,
+  "seed": 20261289,
+  "ref_images": [
+    "assets/examples/female_lead/tight_face_9x16.png",
+    "assets/examples/male_lead/front.png",
+    "assets/examples/male_lead/3q_left.png"
+  ],
+  "picture_notes": [
+    "女主：高冷金发年轻女性，奶油针织衫，衣着整齐",
+    "男主：男主标准参考卡黑发正脸",
+    "男主：男主标准参考卡黑发左3/4侧脸"
+  ],
+  "ref_audios": [],
+  "subjects": [
+    {
+      "id": 1,
+      "picture": 1,
+      "voice": "female_cool",
+      "desc": "The exact blonde woman in <Picture 1>, long wavy honey-blonde hair, blue-grey eyes, wearing an oversized cream knit sweater and black leggings, fully clothed."
+    },
+    {
+      "id": 2,
+      "picture": 2,
+      "voice": "male_magnetic",
+      "desc": "The exact young East Asian man in <Picture 2> and <Picture 3>, mid-twenties, short black hair, clean-shaven, wearing a plain matte black t-shirt, fully clothed."
+    }
+  ],
+  "segments": [
+    {
+      "cut": true,
+      "first_frame": "assets/examples/female_lead/angles/02-left-3q.png",
+      "shot_size": "MCU",
+      "angle": "3q-l",
+      "eyeline": "left-to-right",
+      "camera_move": "locked-off",
+      "shot": "bright minimal living room, cool overcast daylight, tense stillness, fully clothed",
+      "action": "<Subject 1> keeps her chin level and stares calmly toward screen-right without blinking, expression cool and unreadable.",
+      "speaker": 1,
+      "line": "昨晚的消息你没回，今天倒是准时。",
+      "delivery": "icy, measured, sharp undertone",
+      "dialogue_cues": [
+        { "offset_s": 0.55, "speaker": 1, "voice": "female_cool", "text": "昨晚的消息你没回，今天倒是准时。", "instruction": "高冷疏离，语调平直带一点冷嘲与质问，克制不喊叫", "seed": 401 }
+      ],
+      "sound": "Near-silent room, faint fabric stillness.",
+      "music": "None."
+    },
+    {
+      "cut": true,
+      "first_frame": "assets/examples/male_lead/angles/04-low-angle.png",
+      "shot_size": "MCU",
+      "angle": "low",
+      "eyeline": "right-to-left",
+      "camera_move": "locked-off",
+      "shot": "minimal living room, crisp natural daylight, calm imposing composure, fully clothed",
+      "action": "<Subject 2> holds her gaze steadily toward screen-left without flinching, jaw relaxed, slight controlled exhale.",
+      "speaker": 2,
+      "line": "手机没电了。我直接去公司找的你。",
+      "delivery": "deep steady baritone, calm direct truth",
+      "dialogue_cues": [
+        { "offset_s": 0.50, "speaker": 2, "voice": "male_magnetic", "text": "手机没电了。我直接去公司找的你。", "instruction": "磁性低沉，语气平稳笃定，不急不躁，句间有自然停顿", "seed": 402 }
+      ],
+      "sound": "Near-silent room, soft quiet breath.",
+      "music": "None."
+    },
+    {
+      "cut": true,
+      "first_frame": "assets/examples/scenes/insert-mug-keys-oak.png",
+      "shot_size": "INSERT",
+      "angle": "high",
+      "eyeline": "down",
+      "camera_move": "locked-off",
+      "shot": "pale oak coffee table in crisp daylight, stoneware mug on left",
+      "action": "A man's hand slides the dark leather car keys firmly across the oak table toward the ceramic mug and lets go decisively.",
+      "speaker": 0,
+      "line": "",
+      "dialogue_cues": [
+        { "offset_s": 0.90, "speaker": 2, "voice": "male_magnetic", "text": "前台说你提前半小时走了。", "instruction": "画外低沉平静，压低声音陈述事实，留下压迫感", "seed": 403 }
+      ],
+      "sound": "Crisp slide of leather key fob on oak wood, sudden quiet.",
+      "music": "None."
+    },
+    {
+      "cut": true,
+      "first_frame": "assets/examples/female_lead/angles/01-front.png",
+      "shot_size": "CU",
+      "angle": "eye",
+      "eyeline": "left-to-right",
+      "camera_move": "slow-push-in",
+      "shot": "minimal living room, tight focus on her blue-grey eyes, shallow depth of field, fully clothed",
+      "action": "<Subject 1> freezes for half a second, her eyes narrowing subtly as her guarded composure shifts into sharp curiosity.",
+      "speaker": 1,
+      "line": "你什么时候开始查我了？",
+      "delivery": "low, quiet, razor-sharp calm",
+      "dialogue_cues": [
+        { "offset_s": 0.95, "speaker": 1, "voice": "female_cool", "text": "你什么时候开始查我了？", "instruction": "声音压低放慢，清冷锋利，尾音收住留悬念", "seed": 404 }
+      ],
+      "sound": "Near-silent tension.",
+      "music": "None."
+    }
+  ]
+}

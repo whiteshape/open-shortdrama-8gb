@@ -1,0 +1,7 @@
+# Copy to shared-models.yaml if you share weights with another ComfyUI installation
+shared_models:
+  base_path: ./models
+  text_encoders: text_encoders
+  diffusion_models: diffusion_models
+  vae: vae
+  loras: loras

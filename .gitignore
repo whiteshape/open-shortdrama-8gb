@@ -1,0 +1,31 @@
+# Local machine configuration & locks (never commit personal paths)
+workbench.config.json
+shared-models.yaml
+.gpu-lock.json
+
+# Personal character assets, model weights, runtime & generated media
+assets/
+models/
+output/
+input/
+jobs/
+temp/
+backups/
+runtime/
+*.mp4
+*.mov
+*.wav
+*.flac
+*.safetensors
+*.gguf
+*.onnx
+*.ckpt
+*.pt
+*.breeze
+
+# Python & OS clutter
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+*.log

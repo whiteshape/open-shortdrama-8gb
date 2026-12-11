@@ -1,0 +1,129 @@
+{
+  "job_name": "example-outdoor-walk-onetake",
+  "one_take": true,
+  "upscale_profile": "cinema",
+  "stabilize": false,
+  "preset": "9x16-576x1024",
+  "tone": "neutral",
+  "audio_mode": "breeze_lipsync",
+  "length": 124,
+  "steps": 8,
+  "seed": 20261488,
+  "ref_images": [
+    "assets/examples/female_lead/tight_face_9x16.png",
+    "assets/examples/male_lead/tight_face_9x16.png",
+    "assets/examples/scenes/outdoor-walk-mcu-start.png"
+  ],
+  "picture_notes": [
+    "Female lead tight 9:16 head-and-shoulders face card (face ~60% frame width, natural 35mm skin pores)",
+    "Male lead tight 9:16 head-and-shoulders face card (calm composed expression, compact athletic neck)",
+    "Outdoor sunlit brick street MCU two-shot start frame (clean architecture and open sky, zero dense overhead leaves)"
+  ],
+  "ref_audios": [],
+  "subjects": [
+    {
+      "id": 1,
+      "picture": 1,
+      "voice": "female_cool",
+      "desc": "The exact woman in <Picture 1> and <Picture 3>, natural unretouched 35mm skin pores, cream knit sweater, positioned on frame left."
+    },
+    {
+      "id": 2,
+      "picture": 2,
+      "voice": "male_gentle_crisp",
+      "desc": "The exact young man in <Picture 2> and <Picture 3>, strictly composed understated calm face, relaxed cheeks, minimal jaw drop, no wide grin, matte black cotton t-shirt, positioned on frame right."
+    }
+  ],
+  "look": "shot on an 85mm cinema prime lens at f/2.0 mounted on a heavy leveled cinema dolly on smooth steel tracks, rock-steady locked horizon, crisp shallow depth-of-field sunlit brick-and-stone bookstore street in golden late-afternoon light, authentic unretouched 35mm film realism, subtle organic film grain, zero AI beauty smoothing, zero handheld shake, no watermark, no text",
+  "segments": [
+    {
+      "cut": true,
+      "first_frame": "assets/examples/scenes/outdoor-walk-mcu-start.png",
+      "ref_images": [
+        "assets/examples/female_lead/tight_face_9x16.png",
+        "assets/examples/male_lead/tight_face_9x16.png",
+        "assets/examples/scenes/outdoor-walk-mcu-start.png"
+      ],
+      "shot_size": "MCU",
+      "angle": "two-shot",
+      "eyeline": "left-to-right",
+      "camera_move": "dolly-track-steady",
+      "shot": "tight chest-up MCU walking two-shot on a sunlit historic terracotta-brick street in warm afternoon light",
+      "depth_layers": "large sharp chest-up foreground portraits, softly defocused 85mm f/2.0 warm brick bookshop facade, wrought-iron wall lantern and clear golden-blue sky behind",
+      "actor_beats": [
+        {
+          "subject": 1,
+          "body_action": "walks smoothly beside <Subject 2> in tight chest-up MCU framing, turning her head gently sideways toward him in the second half to ask a quiet question",
+          "gaze": "calm gaze ahead down the street then turning gently toward <Subject 2>'s eyes, NEVER staring at the camera",
+          "micro_expression": "calm understated expression, natural unretouched 35mm skin pores, lips resting softly, no AI beauty polish"
+        },
+        {
+          "subject": 2,
+          "body_action": "walks steadily beside <Subject 1>, turning subtly toward her near the end of the shot as he listens quietly",
+          "gaze": "calm gaze ahead then glancing subtly toward <Subject 1>, NEVER staring at the camera",
+          "micro_expression": "composed understated calm expression, relaxed cheeks, minimal facial muscle movement, no wide grin"
+        }
+      ],
+      "speaker": 1,
+      "line": "前面那家旧书店还在吗？",
+      "delivery": "calm quiet natural understated conversational voice with gentle breathy ending",
+      "dialogue_cues": [
+        {
+          "offset_s": 2.65,
+          "speaker": 1,
+          "voice": "female_cool",
+          "text": "前面那家旧书店还在吗？",
+          "instruction": "轻松自然克制的户外日常低声聊天语气，句末自然呼吸收尾，不要播音腔",
+          "seed": 901
+        }
+      ],
+      "sound": "Soft steady footsteps on stone pavement, light warm afternoon breeze, faint calm city street ambiance.",
+      "music": "None."
+    },
+    {
+      "cut": false,
+      "first_frame": "",
+      "last_frame": "assets/examples/scenes/outdoor-walk-end-sky.png",
+      "ref_images": [
+        "assets/examples/female_lead/tight_face_9x16.png",
+        "assets/examples/male_lead/tight_face_9x16.png",
+        "assets/examples/scenes/outdoor-walk-end-sky.png"
+      ],
+      "shot_size": "MCU",
+      "angle": "two-shot",
+      "eyeline": "right-to-left",
+      "camera_move": "glide-pan-right",
+      "shot": "seamless uninterrupted one-take continuation: both actors remain sharp during the first two seconds while <Subject 2> answers calmly, then the dolly glides gently 35 degrees right and tilts upward onto the sunlit brick bookstore corner and clear sky",
+      "depth_layers": "sharp portraits during reply, smoothly panning across crisp brick masonry, wrought-iron lantern, and clean golden-blue afternoon sky",
+      "actor_beats": [
+        {
+          "subject": 2,
+          "body_action": "continues walking smoothly beside <Subject 1> during the first two seconds, answering calmly with minimal jaw movement before the camera glides smoothly away to the sunlit corner facade",
+          "gaze": "glancing calmly at <Subject 1> then quietly ahead toward the corner, NEVER staring at the camera",
+          "micro_expression": "strictly composed calm facial structure, relaxed cheeks, subtle restrained lip articulation, no wide grin"
+        },
+        {
+          "subject": 1,
+          "body_action": "walks smoothly beside <Subject 2> listening quietly with a subtle nod during the first two seconds before exiting smoothly left as the camera pans",
+          "gaze": "glancing calmly at <Subject 2> then following his gaze ahead, NEVER staring at the camera",
+          "micro_expression": "serene composed expression, natural 35mm skin texture, no exaggerated smile"
+        }
+      ],
+      "speaker": 2,
+      "line": "就在转角，我带你过去。",
+      "delivery": "calm quiet composed understated natural voice with gentle relaxed ending breath",
+      "dialogue_cues": [
+        {
+          "offset_s": 0.35,
+          "speaker": 2,
+          "voice": "male_gentle_crisp",
+          "text": "就在转角，我带你过去。",
+          "instruction": "清冷沉稳克制的户外散步日常低声回应语气，句末留出自然呼吸收尾，不要朗诵感",
+          "seed": 902
+        }
+      ],
+      "sound": "Soft footsteps fading gently as camera glides upward, light warm breeze, serene open-sky stillness.",
+      "music": "None."
+    }
+  ]
+}

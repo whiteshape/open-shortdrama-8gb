@@ -1,0 +1,87 @@
+{
+  "job_name": "example-romantic-tension",
+  "preset": "9x16-576x1024",
+  "tone": "airy",
+  "audio_mode": "tts_external",
+  "length": 124,
+  "steps": 8,
+  "seed": 20261290,
+  "ref_images": [
+    "assets/examples/female_lead/tight_face_9x16.png",
+    "assets/examples/male_lead/front.png",
+    "assets/examples/male_lead/3q_right.png"
+  ],
+  "picture_notes": [
+    "女主：高冷金发年轻女性，奶油针织衫，衣着整齐",
+    "男主：男主标准参考卡黑发正脸",
+    "男主：男主标准参考卡黑发右3/4侧脸"
+  ],
+  "ref_audios": [],
+  "subjects": [
+    {
+      "id": 1,
+      "picture": 1,
+      "voice": "female_cool",
+      "desc": "The exact blonde woman in <Picture 1>, long wavy honey-blonde hair, blue-grey eyes, wearing an oversized cream knit sweater and black leggings, fully clothed."
+    },
+    {
+      "id": 2,
+      "picture": 2,
+      "voice": "male_magnetic",
+      "desc": "The exact young East Asian man in <Picture 2> and <Picture 3>, mid-twenties, short black hair, clean-shaven, wearing a plain matte black t-shirt, fully clothed."
+    }
+  ],
+  "segments": [
+    {
+      "cut": true,
+      "first_frame": "assets/examples/male_lead/angles/03-right-3q.png",
+      "shot_size": "MCU",
+      "angle": "3q-r",
+      "eyeline": "right-to-left",
+      "camera_move": "locked-off",
+      "shot": "bright sunlit minimal living room by the window, soft daylight across his cheekbone, fully clothed",
+      "action": "<Subject 2> leans subtly closer by a few centimeters while keeping his eyes fixed gently on screen-left, calm half-smile.",
+      "speaker": 2,
+      "line": "站这么近，就不怕待会儿走不掉？",
+      "delivery": "low velvety baritone, quiet teasing warmth",
+      "dialogue_cues": [
+        { "offset_s": 0.65, "speaker": 2, "voice": "male_magnetic", "text": "站这么近，就不怕待会儿走不掉？", "instruction": "磁性低音，放轻放慢，略带克制的试探与笑意，贴近耳语感但不油腻", "seed": 501 }
+      ],
+      "sound": "Very faint soft cloth movement, clean quiet room.",
+      "music": "None."
+    },
+    {
+      "cut": true,
+      "first_frame": "assets/examples/scenes/insert-mug-keys-oak.png",
+      "shot_size": "INSERT",
+      "angle": "high",
+      "eyeline": "down",
+      "camera_move": "locked-off",
+      "shot": "pale oak table in soft window light, warm ceramic mug with faint steam",
+      "action": "A woman's slender fingers slowly turn the ceramic mug handle a quarter turn and rest softly against the warm glaze without lifting it.",
+      "speaker": 0,
+      "line": "",
+      "dialogue_cues": [],
+      "sound": "Delicate fingertip brush against matte stoneware ceramic, quiet breathless pause.",
+      "music": "None."
+    },
+    {
+      "cut": true,
+      "first_frame": "assets/examples/female_lead/angles/06-lookback-down.png",
+      "shot_size": "CU",
+      "angle": "3q-l",
+      "eyeline": "left-to-right",
+      "camera_move": "micro-handheld",
+      "shot": "minimal living room, soft 5200K window light catching her blue-grey eyes, fully clothed",
+      "action": "<Subject 1> lifts her gaze slowly back toward screen-right, the faintest knowing curve touching the corner of her lips.",
+      "speaker": 1,
+      "line": "谁跟你说，我打算走了？",
+      "delivery": "cool, soft, poised playful restraint",
+      "dialogue_cues": [
+        { "offset_s": 0.90, "speaker": 1, "voice": "female_cool", "text": "谁跟你说，我打算走了？", "instruction": "高冷清冷声线里带极淡的一丝笑意与反客为主的从容，句中自然微停", "seed": 503 }
+      ],
+      "sound": "Near-silent room, faint breath.",
+      "music": "None."
+    }
+  ]
+}

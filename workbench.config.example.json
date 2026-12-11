@@ -1,0 +1,72 @@
+{
+  "_comment": "Copy this file to workbench.config.json and customize local paths/models. workbench.config.json is gitignored.",
+  "paths": {
+    "comfy_runtime": "",
+    "python_exe": "",
+    "ffmpeg": "",
+    "ffprobe": "",
+    "image_gen_root": "",
+    "image_gen_inputs": "",
+    "image_gen_outputs": "",
+    "insightface_model_dir": "",
+    "breeze_exe": "",
+    "breeze_model": "",
+    "voices_dir": "assets/voices",
+    "gpu_lock_file": ""
+  },
+  "services": {
+    "video_host": "127.0.0.1",
+    "video_port": 8190,
+    "image_host": "127.0.0.1",
+    "image_port": 8189,
+    "conflict_ports": [8189, 8190],
+    "conflict_processes": ["llama-server"]
+  },
+  "hardware": {
+    "vram_gb": 8,
+    "max_safe_dense_tokens": 145000,
+    "max_safe_pixels": 950000,
+    "reserve_vram_gb": 0.5,
+    "vram_headroom_gb": 1.5,
+    "use_sage_attention": true,
+    "fast_mode": true,
+    "whitelist_custom_nodes": ["ComfyUI-ClipProj"]
+  },
+  "models": {
+    "video_unet": "minimax_h3_8b_int8.safetensors",
+    "video_text_encoder": "qwen3vl_8b_fp8.safetensors",
+    "video_vae": "minimax_h3_video_vae_int8_convrot.safetensors",
+    "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+    "clip_proj": "mmh3-8b-ClipProj-v3.1.safetensors",
+    "controlnet": "minimax_h3_fun_controlnet_union_pruned_int8_convrot.safetensors",
+    "upscale_2x": "2xNomosUni_span_multijpg_ldl.safetensors",
+    "upscale_4x": "4xNomosWebPhoto_RealPLKSR.safetensors",
+    "vfi_rife": "rife_v4.26_heavy.safetensors",
+    "image_unet": "qwen_image_2.1_int8_convrot.safetensors",
+    "image_vae": "qwen_image_2.1_vae_bf16.safetensors"
+  },
+  "defaults": {
+    "language": "auto",
+    "texture_look": "shot on a 35mm cinema prime lens, authentic unretouched natural skin pores, distinct individual eyelashes, clear iris catchlights, natural hair strands catching light, fine fabric weave, subtle organic film grain, anatomy-correct hands, no airbrushed plastic skin, no beauty-filter smoothing, no watermark, no text",
+    "upscale_profile": "cinema",
+    "audio_mode": "breeze_lipsync",
+    "recommended_preset": "9x16-576x1024",
+    "recommended_preset_16x9": "16x9-1024x576",
+    "recommended_max_refs": 2,
+    "recommended_steps": 8,
+    "recommended_image_res": 1024,
+    "recommended_ref_policy": "Keep <=2 reference images per segment; use off-camera 3/4 or side-profile refs for side/dialogue shots"
+  },
+  "characters": {
+    "male_refs": [],
+    "female_refs": [],
+    "couple_geometry": {
+      "eye_delta_min": 0.15,
+      "eye_delta_max": 0.38,
+      "male_neck_max": 0.42,
+      "face_scale_min": 0.80,
+      "face_scale_max": 1.15,
+      "sim_min": 0.72
+    }
+  }
+}

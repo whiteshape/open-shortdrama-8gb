@@ -1,0 +1,102 @@
+{
+  "job_name": "example-daily-warm-srs",
+  "preset": "9x16-576x1024",
+  "tone": "airy",
+  "audio_mode": "tts_external",
+  "length": 124,
+  "steps": 8,
+  "seed": 20261288,
+  "ref_images": [
+    "assets/examples/female_lead/tight_face_9x16.png",
+    "assets/examples/male_lead/front.png",
+    "assets/examples/male_lead/3q_right.png"
+  ],
+  "picture_notes": [
+    "女主：高冷金发年轻女性，奶油针织衫与黑裤，衣着整齐",
+    "男主：男主标准参考卡纯黑发正脸棚拍，纯黑T恤",
+    "男主：男主标准参考卡纯黑发右3/4侧脸棚拍，纯黑T恤"
+  ],
+  "ref_audios": [],
+  "subjects": [
+    {
+      "id": 1,
+      "picture": 1,
+      "voice": "female_cool",
+      "desc": "The exact blonde woman in <Picture 1>, long wavy honey-blonde hair, blue-grey eyes, wearing an oversized cream knit sweater and black leggings, fully clothed."
+    },
+    {
+      "id": 2,
+      "picture": 2,
+      "voice": "male_magnetic",
+      "desc": "The exact young East Asian man in <Picture 2> and <Picture 3>, mid-twenties, messy textured short black hair, clean-shaven, wearing a plain matte black t-shirt, fully clothed."
+    }
+  ],
+  "look": "shot on a 50mm cinema prime lens, authentic skin pores, distinct individual eyelashes, clear iris catchlights, fine knit weave, subtle organic film grain, realistic hands, no plastic smoothing, no beauty-filter, no watermark, no text",
+  "segments": [
+    {
+      "cut": true,
+      "first_frame": "assets/examples/female_lead/angles/02-left-3q.png",
+      "shot_size": "MCU",
+      "angle": "3q-l",
+      "eyeline": "left-to-right",
+      "camera_move": "locked-off",
+      "shot": "bright minimal living room with pale neutral wall and large daylight window on the right, fully clothed",
+      "action": "<Subject 1> holds her warm ceramic mug near her chest, gently lowers it an inch, blinks once calmly, and glances steadily toward screen-right with cool poised composure.",
+      "speaker": 1,
+      "line": "今天回来得比平时早，外面下雨了？",
+      "delivery": "cool, calm, understated natural pace",
+      "dialogue_cues": [
+        {
+          "offset_s": 0.65,
+          "speaker": 1,
+          "voice": "female_cool",
+          "text": "今天回来得比平时早，外面下雨了？",
+          "instruction": "高冷清冷，语气平静克制，自然提问，不要播音腔",
+          "seed": 311
+        }
+      ],
+      "sound": "Very soft ceramic mug touch, faint knit fabric rustle, near-silent clean room.",
+      "music": "None."
+    },
+    {
+      "cut": true,
+      "first_frame": "assets/examples/scenes/insert-mug-keys-oak.png",
+      "shot_size": "INSERT",
+      "angle": "high",
+      "eyeline": "down",
+      "camera_move": "locked-off",
+      "shot": "pale oak coffee table bathed in soft 5200K daylight from the right window, matte stoneware mug steaming faintly on the left",
+      "action": "Warm thin steam curls gently upward from the ceramic mug while a man's clean hand enters calmly from screen-right, taps and nudges the dark leather car key fob slightly closer beside the mug, pauses a beat, then withdraws smoothly.",
+      "speaker": 0,
+      "line": "",
+      "dialogue_cues": [],
+      "sound": "Soft metallic click of car keys resting on pale oak wood, faint warm silence.",
+      "music": "None."
+    },
+    {
+      "cut": true,
+      "first_frame": "assets/examples/male_lead/angles/03-right-3q.png",
+      "shot_size": "MCU",
+      "angle": "3q-r",
+      "eyeline": "right-to-left",
+      "camera_move": "locked-off",
+      "shot": "bright minimal living room with pale neutral wall and soft 5200K daylight from the window, fully clothed",
+      "action": "<Subject 2> stands composed on screen-right looking steadily toward screen-left, his gaze softening with a subtle calm smile and a small reassuring nod.",
+      "speaker": 2,
+      "line": "天刚阴我就往回赶了，怕你忘了关窗。",
+      "delivery": "warm magnetic baritone, calm unhurried restraint",
+      "dialogue_cues": [
+        {
+          "offset_s": 0.60,
+          "speaker": 2,
+          "voice": "male_magnetic",
+          "text": "天刚阴我就往回赶了，怕你忘了关窗。",
+          "instruction": "磁性低沉青年男声，语速沉稳柔和，带一点克制的关切，不要播音腔",
+          "seed": 313
+        }
+      ],
+      "sound": "Faint soft cotton shirt movement, near-silent clean room.",
+      "music": "None."
+    }
+  ]
+}
