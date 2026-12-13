@@ -20,6 +20,7 @@ param(
     [double]$ScaleMax = -1.0,
     [double]$SimMin = -1.0,
     [switch]$RequireNeck,
+    [switch]$CloseUpMode,
     [switch]$Json
 )
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,7 @@ if ($FemaleRef) { $argList += @('--female-ref', $FemaleRef) }
 if ($ModelDir) { $argList += @('--model-dir', $ModelDir) } elseif ($cfg.InsightFaceDir) { $argList += @('--model-dir', $cfg.InsightFaceDir) }
 if ($SingleMale) { $argList += '--single-male' }
 if ($RequireNeck) { $argList += '--require-neck' }
+if ($CloseUpMode) { $argList += '--skip-standing-geometry' }
 $argList += @(
     '--eye-min', (Format-InvariantFloat $eMin 3),
     '--eye-max', (Format-InvariantFloat $eMax 3),

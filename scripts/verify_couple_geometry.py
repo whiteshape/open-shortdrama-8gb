@@ -104,7 +104,8 @@ def analyze_image(engine: BuffaloFaceEngine, img_path: str, m_embs: list, f_embs
                   single_male: bool = False,
                   eye_min: float = 0.15, eye_max: float = 0.38,
                   neck_max: float = 0.42, scale_min: float = 0.80, scale_max: float = 1.15,
-                  sim_min: float = 0.72, require_neck: bool = False):
+                  sim_min: float = 0.72, require_neck: bool = False,
+                  skip_standing_geometry: bool = False):
     img = read_image_unicode(img_path)
     if img is None:
         return {'ok': False, 'image': os.path.basename(img_path), 'error': f'Cannot read {img_path}'}
@@ -174,14 +175,15 @@ def analyze_image(engine: BuffaloFaceEngine, img_path: str, m_embs: list, f_embs
     face_width_576 = round(min(m['w'], f['w']) * (576.0 / short_edge), 1)
 
     fails = []
-    if not (eye_min <= eye_delta <= eye_max):
-        fails.append(f"height_eye_delta={eye_delta} outside [{eye_min}, {eye_max}]")
-    if m['neck_ratio'] is None and require_neck:
-        fails.append(f"male_neck_unmeasurable ({m['neck_method']})")
-    elif m['neck_ratio'] is not None and m['neck_ratio'] > neck_max:
-        fails.append(f"male_neck_ratio={m['neck_ratio']} > {neck_max} (male neck elongated)")
-    if not (scale_min <= scale_ratio <= scale_max):
-        fails.append(f"face_scale_ratio={scale_ratio} outside [{scale_min}, {scale_max}]")
+    if not skip_standing_geometry:
+        if not (eye_min <= eye_delta <= eye_max):
+            fails.append(f"height_eye_delta={eye_delta} outside [{eye_min}, {eye_max}]")
+        if m['neck_ratio'] is None and require_neck:
+            fails.append(f"male_neck_unmeasurable ({m['neck_method']})")
+        elif m['neck_ratio'] is not None and m['neck_ratio'] > neck_max:
+            fails.append(f"male_neck_ratio={m['neck_ratio']} > {neck_max} (male neck elongated)")
+        if not (scale_min <= scale_ratio <= scale_max):
+            fails.append(f"face_scale_ratio={scale_ratio} outside [{scale_min}, {scale_max}]")
     if m_embs and (m['male_sim'] is None or m['male_sim'] < sim_min):
         fails.append(f"male_sim={m['male_sim']} < {sim_min}")
     if f_embs and (f['female_sim'] is None or f['female_sim'] < sim_min):
@@ -245,6 +247,7 @@ def main():
     ap.add_argument('--scale-max', type=float, default=gdef['face_scale_max'])
     ap.add_argument('--sim-min', type=float, default=gdef['sim_min'])
     ap.add_argument('--require-neck', action='store_true', help='Fail if collar neckline cannot be detected')
+    ap.add_argument('--skip-standing-geometry', action='store_true', help='Close-up mode: skip standing height/neck/scale checks, keep ArcFace similarity')
     ap.add_argument('--json', action='store_true')
     args = ap.parse_args()
 
@@ -270,6 +273,7 @@ def main():
             eye_min=args.eye_min, eye_max=args.eye_max,
             neck_max=args.neck_max, scale_min=args.scale_min, scale_max=args.scale_max,
             sim_min=args.sim_min, require_neck=args.require_neck,
+            skip_standing_geometry=args.skip_standing_geometry,
         )
         results.append(r)
         if not r.get('ok'):

@@ -146,22 +146,45 @@ function Get-WorkbenchConfig {
         if ($cv) { Resolve-WorkbenchPath $cv $root } else { Join-Path $env:TEMP 'ai-shortdrama-gpu.lock.json' }
     }
 
-    # Character refs & extensible multi-character registry (resolved to absolute paths when configured)
+    # Character refs & extensible multi-character registry (explicit registered file allowlist, zero name-pattern wildcards)
     $maleRefs = @(& $getVal $raw @('characters', 'male_refs') @() | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath $_ $root })
     $femaleRefs = @(& $getVal $raw @('characters', 'female_refs') @() | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath $_ $root })
 
-    $defaultApprovedPatterns = @(
-        '(?i)(^|/)assets/examples/(female_lead|male_lead)/(tight_face_9x16|front|3q_left|3q_right|side[-_](3q|profile)[-_](left|right))\.(png|jpg|jpeg|webp)$',
-        '(?i)(^|/)assets/characters/[a-z0-9_-]+/(identity|approved|cards|side|profile)/[a-z0-9_-]+\.(png|jpg|jpeg|webp)$',
-        '(?i)(^|/)assets/[a-z0-9_-]+/(vcard-[a-z0-9-]+|[a-z0-9_-]+-(side|profile)-(3q|profile|left|right)[a-z0-9_-]*)\.(png|jpg|jpeg|webp)$'
+    $rootFullPrefix = ([IO.Path]::GetFullPath($root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar)
+    $toCanonRel = {
+        param([string]$pVal)
+        if ([string]::IsNullOrWhiteSpace($pVal)) { return '' }
+        try {
+            $abs = Resolve-WorkbenchPath $pVal $root
+            if (-not $abs.StartsWith($rootFullPrefix, [StringComparison]::OrdinalIgnoreCase)) { return '' }
+            $rel = [regex]::Replace($abs.Substring($rootFullPrefix.Length).Replace('\', '/').TrimStart('/'), '/+', '/')
+            return $rel.ToLowerInvariant()
+        } catch { return '' }
+    }
+
+    $defaultApprovedFiles = @(
+        'assets/examples/female_lead/tight_face_9x16.png',
+        'assets/examples/female_lead/front.png',
+        'assets/examples/female_lead/3q_left.png',
+        'assets/examples/female_lead/3q_right.png',
+        'assets/examples/female_lead/side_3q_right.png',
+        'assets/examples/female_lead/side_profile_right.png',
+        'assets/examples/male_lead/tight_face_9x16.png',
+        'assets/examples/male_lead/front.png',
+        'assets/examples/male_lead/3q_left.png',
+        'assets/examples/male_lead/3q_right.png',
+        'assets/examples/male_lead/side_3q_left.png',
+        'assets/examples/male_lead/side_profile_left.png'
     )
     $defaultBannedPatterns = @(
         '(?i)(^|/)wardrobe/',
         '(?i)(^|/)anatomy-ref/'
     )
 
-    $approvedSet = New-Object System.Collections.Generic.List[string]
-    $bannedSet   = New-Object System.Collections.Generic.List[string]
+    $approvedFileList = New-Object System.Collections.Generic.List[string]
+    $approvedFileToCharId = @{}
+    $approvedPatSet = New-Object System.Collections.Generic.List[string]
+    $bannedSet = New-Object System.Collections.Generic.List[string]
     $addUnique = {
         param([System.Collections.Generic.List[string]]$List, [object[]]$Items)
         foreach ($it in @($Items)) {
@@ -169,11 +192,23 @@ function Get-WorkbenchConfig {
             if ($s -and -not $List.Contains($s)) { $List.Add($s) }
         }
     }
+    $addApprovedFile = {
+        param([string]$pRaw, [string]$ownerCid)
+        $cRel = & $toCanonRel $pRaw
+        if (-not $cRel) { return }
+        if (-not $approvedFileList.Contains($cRel)) { $approvedFileList.Add($cRel) }
+        if ($ownerCid -and -not $approvedFileToCharId.ContainsKey($cRel)) {
+            $approvedFileToCharId[$cRel] = $ownerCid
+        }
+        $exactPat = '(?i)^' + [regex]::Escape($cRel) + '$'
+        if (-not $approvedPatSet.Contains($exactPat)) { $approvedPatSet.Add($exactPat) }
+    }
 
-    $cfgApproved = @(& $getVal $raw @('characters', 'approved_identity_patterns') @() | Where-Object { $_ })
-    $cfgBanned   = @(& $getVal $raw @('characters', 'banned_identity_patterns') @() | Where-Object { $_ })
-    & $addUnique $approvedSet $cfgApproved
-    & $addUnique $bannedSet   $cfgBanned
+    foreach ($af in @(& $getVal $raw @('characters', 'approved_identity_files') @() | Where-Object { $_ })) {
+        & $addApprovedFile ([string]$af) ''
+    }
+    $cfgBanned = @(& $getVal $raw @('characters', 'banned_identity_patterns') @() | Where-Object { $_ })
+    & $addUnique $bannedSet $cfgBanned
 
     $characterRegistry = [ordered]@{}
     $regRaw = & $getVal $raw @('characters', 'registry') $null
@@ -186,30 +221,45 @@ function Get-WorkbenchConfig {
             $dname = if ($ent.PSObject.Properties['display_name'] -and $ent.display_name) { [string]$ent.display_name } else { $cid }
             $voice = if ($ent.PSObject.Properties['voice'] -and $ent.voice) { [string]$ent.voice } else { '' }
             $famTokens = @(if ($ent.PSObject.Properties['family_tokens'] -and $ent.family_tokens) { @($ent.family_tokens | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @($cid, $role) })
-            $idRefs = @(if ($ent.PSObject.Properties['identity_refs'] -and $ent.identity_refs) { @($ent.identity_refs | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath ([string]$_) $root }) } else { @() })
-            $profRefs = @(if ($ent.PSObject.Properties['profile_refs'] -and $ent.profile_refs) { @($ent.profile_refs | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath ([string]$_) $root }) } else { @() })
-            $entApproved = @(if ($ent.PSObject.Properties['approved_identity_patterns'] -and $ent.approved_identity_patterns) { @($ent.approved_identity_patterns | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() })
+            $idRefsRaw = @(if ($ent.PSObject.Properties['identity_refs'] -and $ent.identity_refs) { @($ent.identity_refs | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() })
+            $profRefsRaw = @(if ($ent.PSObject.Properties['profile_refs'] -and $ent.profile_refs) { @($ent.profile_refs | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() })
+            $extraFilesRaw = @(if ($ent.PSObject.Properties['approved_files'] -and $ent.approved_files) { @($ent.approved_files | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() })
+            $idRefs = @($idRefsRaw | ForEach-Object { Resolve-WorkbenchPath $_ $root })
+            $profRefs = @($profRefsRaw | ForEach-Object { Resolve-WorkbenchPath $_ $root })
             $entBanned = @(if ($ent.PSObject.Properties['banned_patterns'] -and $ent.banned_patterns) { @($ent.banned_patterns | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() })
-            & $addUnique $approvedSet $entApproved
-            & $addUnique $bannedSet   $entBanned
+            $entCanonFiles = New-Object System.Collections.Generic.List[string]
+            foreach ($rf in ($idRefsRaw + $profRefsRaw + $extraFilesRaw)) {
+                $cr = & $toCanonRel $rf
+                if ($cr) {
+                    if (-not $entCanonFiles.Contains($cr)) { $entCanonFiles.Add($cr) }
+                    & $addApprovedFile $rf $cid
+                }
+            }
+            & $addUnique $bannedSet $entBanned
             $characterRegistry[$cid] = [pscustomobject]@{
-                Id                       = $cid
-                Role                     = $role
-                DisplayName              = $dname
-                Voice                    = $voice
-                FamilyTokens             = $famTokens
-                IdentityRefs             = $idRefs
-                ProfileRefs              = $profRefs
-                ApprovedIdentityPatterns = $entApproved
-                BannedPatterns           = $entBanned
+                Id             = $cid
+                Role           = $role
+                DisplayName    = $dname
+                Voice          = $voice
+                FamilyTokens   = $famTokens
+                IdentityRefs   = $idRefs
+                ProfileRefs    = $profRefs
+                ApprovedFiles  = @($entCanonFiles.ToArray())
+                BannedPatterns = $entBanned
             }
             if ($maleRefs.Count -eq 0 -and $role -eq 'male' -and $idRefs.Count -gt 0) { $maleRefs = $idRefs }
             if ($femaleRefs.Count -eq 0 -and $role -eq 'female' -and $idRefs.Count -gt 0) { $femaleRefs = $idRefs }
         }
     }
-    if ($approvedSet.Count -eq 0) { & $addUnique $approvedSet $defaultApprovedPatterns }
-    if ($bannedSet.Count -eq 0)   { & $addUnique $bannedSet   $defaultBannedPatterns }
-    $approvedIdPatterns = @($approvedSet.ToArray())
+    if ($approvedFileList.Count -eq 0) {
+        foreach ($df in $defaultApprovedFiles) {
+            $owner = if ($df -match 'female_lead') { 'female_lead' } elseif ($df -match 'male_lead') { 'male_lead' } else { '' }
+            & $addApprovedFile $df $owner
+        }
+    }
+    if ($bannedSet.Count -eq 0) { & $addUnique $bannedSet $defaultBannedPatterns }
+    $approvedIdFiles    = @($approvedFileList.ToArray())
+    $approvedIdPatterns = @($approvedPatSet.ToArray())
     $bannedIdPatterns   = @($bannedSet.ToArray())
 
     return [pscustomobject]@{
@@ -266,6 +316,8 @@ function Get-WorkbenchConfig {
         RecommendedRefPolicy  = [string](& $getVal $raw @('defaults', 'recommended_ref_policy') 'Keep <=2 refs per segment; use off-camera side refs for side/dialogue shots')
         MaleRefs                 = $maleRefs
         FemaleRefs               = $femaleRefs
+        ApprovedIdentityFiles    = $approvedIdFiles
+        ApprovedFileToCharId     = $approvedFileToCharId
         ApprovedIdentityPatterns = $approvedIdPatterns
         BannedIdentityPatterns   = $bannedIdPatterns
         CharacterRegistry        = $characterRegistry

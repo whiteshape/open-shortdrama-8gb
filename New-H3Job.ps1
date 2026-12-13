@@ -254,24 +254,52 @@ $script:Blocks = New-Object System.Collections.ArrayList
 function Add-Block([string]$msg) { $null = $script:Blocks.Add($msg) }
 
 $script:RootFullPrefix = ([IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar)
-function Test-PathUnderRoot([string]$p, [string]$label) {
-    if ([string]::IsNullOrWhiteSpace($p)) { return $true }
-    try {
-        $rp = Resolve-WorkbenchPath $p $Root
-    } catch {
-        Add-Block ("L0 路径非法阻断（$label）：无法解析路径 '$p'")
-        return $false
-    }
-    if (-not $rp.StartsWith($script:RootFullPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        Add-Block ("L0 路径越界阻断（$label）：$p 解析后越出工作目录（$rp）；禁止使用路径穿越或外部目录绕过白名单")
-        return $false
-    }
-    return $true
+$script:ApprovedFileSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($afCfg in @($cfg.ApprovedIdentityFiles)) {
+    if ($afCfg) { $null = $script:ApprovedFileSet.Add(([string]$afCfg).Replace('\', '/').TrimStart('/').ToLowerInvariant()) }
 }
 
-function Get-PathCharacterFamily([string]$pathNorm) {
-    if ([string]::IsNullOrWhiteSpace($pathNorm)) { return '' }
-    $pLow = $pathNorm.Replace('\', '/').ToLowerInvariant()
+function Resolve-CanonicalRelativePath([string]$rawPath, [string]$label) {
+    if ([string]::IsNullOrWhiteSpace($rawPath)) { return '' }
+    if ($rawPath -match '[\x00-\x1F]') {
+        Add-Block ("L0 路径非法阻断（$label）：路径含控制字符")
+        return $null
+    }
+    $colonCheck = if ($rawPath -match '^[A-Za-z]:') { $rawPath.Substring(2) } else { $rawPath }
+    if ($colonCheck.Contains(':')) {
+        Add-Block ("L0 路径非法阻断（$label）：路径含非法冒号/备用数据流 '$rawPath'")
+        return $null
+    }
+    try {
+        $full = Resolve-WorkbenchPath $rawPath $Root
+    } catch {
+        Add-Block ("L0 路径非法阻断（$label）：无法解析路径 '$rawPath'")
+        return $null
+    }
+    if (-not $full.StartsWith($script:RootFullPrefix, [StringComparison]::OrdinalIgnoreCase) -or $full.Length -le $script:RootFullPrefix.Length) {
+        Add-Block ("L0 路径越界阻断（$label）：$rawPath 解析后越出工作目录（$full）；禁止路径穿越或外部目录绕过白名单")
+        return $null
+    }
+    $rel = [regex]::Replace($full.Substring($script:RootFullPrefix.Length).Replace('\', '/').TrimStart('/'), '/+', '/')
+    try {
+        $roundTrip = [IO.Path]::GetFullPath((Join-Path $Root $rel))
+        if ($roundTrip -ine $full) {
+            Add-Block ("L0 路径不一致阻断（$label）：规范化后往返路径不一致（$rawPath -> $rel）")
+            return $null
+        }
+    } catch {
+        Add-Block ("L0 路径非法阻断（$label）：往返校验失败 '$rawPath'")
+        return $null
+    }
+    return $rel
+}
+
+function Get-PathCharacterFamily([string]$canonRel) {
+    if ([string]::IsNullOrWhiteSpace($canonRel)) { return '' }
+    $pLow = $canonRel.Replace('\', '/').TrimStart('/').ToLowerInvariant()
+    if ($cfg.PSObject.Properties['ApprovedFileToCharId'] -and $null -ne $cfg.ApprovedFileToCharId -and $cfg.ApprovedFileToCharId.ContainsKey($pLow)) {
+        return [string]$cfg.ApprovedFileToCharId[$pLow]
+    }
     if ($pLow -match '(^|/)(wardrobe|anatomy-ref|scenes)/|(^|/)(nwd-|fwd-|scene-|macro-|pose-)') { return '' }
     if ($cfg.PSObject.Properties['CharacterRegistry'] -and $null -ne $cfg.CharacterRegistry -and $cfg.CharacterRegistry.Count -gt 0) {
         $bestId = ''
@@ -291,6 +319,63 @@ function Get-PathCharacterFamily([string]$pathNorm) {
     if ($pLow -match 'female') { return 'female' }
     if ($pLow -match 'male')   { return 'male' }
     return ''
+}
+
+function Get-SubjectCharacterFamily($sObj, [string[]]$canonGlobals) {
+    # 优先级：char_id -> voice -> desc 文本特征 -> 兜底全局图族别（不因互换 picture 编号而被欺骗）
+    if ($sObj.PSObject.Properties['char_id'] -and $sObj.char_id) {
+        $cidQ = ([string]$sObj.char_id).Trim()
+        if ($cfg.PSObject.Properties['CharacterRegistry'] -and $cfg.CharacterRegistry.Contains($cidQ)) { return $cidQ }
+        return $cidQ.ToLowerInvariant()
+    }
+    if ($sObj.PSObject.Properties['voice'] -and $sObj.voice) {
+        $vLow = ([string]$sObj.voice).Trim().ToLowerInvariant()
+        if ($cfg.PSObject.Properties['CharacterRegistry'] -and $null -ne $cfg.CharacterRegistry) {
+            foreach ($ent in $cfg.CharacterRegistry.Values) {
+                if ($ent.Voice -and ([string]$ent.Voice).ToLowerInvariant() -eq $vLow) { return [string]$ent.Id }
+            }
+        }
+        if ($vLow -match 'female|woman|girl') { return 'female' }
+        if ($vLow -match 'male|man|boy')      { return 'male' }
+    }
+    $dTxt = if ($sObj.PSObject.Properties['desc']) { [string]$sObj.desc } else { '' }
+    if ($dTxt) {
+        $isFemDesc = ($dTxt -match '(?i)\b(woman|female|girl|heroine|lady)\b|女主')
+        $isMalDesc = ($dTxt -match '(?i)\b(man|male|boy|hero|gentleman)\b|男主')
+        if ($isFemDesc -and -not $isMalDesc) {
+            if ($cfg.PSObject.Properties['CharacterRegistry'] -and $null -ne $cfg.CharacterRegistry) {
+                foreach ($ent in $cfg.CharacterRegistry.Values) { if ($ent.Role -eq 'female') { return [string]$ent.Id } }
+            }
+            return 'female'
+        }
+        if ($isMalDesc -and -not $isFemDesc) {
+            if ($cfg.PSObject.Properties['CharacterRegistry'] -and $null -ne $cfg.CharacterRegistry) {
+                foreach ($ent in $cfg.CharacterRegistry.Values) { if ($ent.Role -eq 'male') { return [string]$ent.Id } }
+            }
+            return 'male'
+        }
+    }
+    if ($sObj.PSObject.Properties['picture'] -and [int]$sObj.picture -gt 0 -and [int]$sObj.picture -le $canonGlobals.Count) {
+        $gp = $canonGlobals[[int]$sObj.picture - 1]
+        if ($gp) { return (Get-PathCharacterFamily $gp) }
+    }
+    return ''
+}
+
+function Test-FamilyMatch([string]$subjFam, [string]$cardFam, [bool]$isPlaceholderCard) {
+    if ([string]::IsNullOrWhiteSpace($subjFam)) { return $true }
+    if ([string]::IsNullOrWhiteSpace($cardFam)) { return $isPlaceholderCard }
+    if ($subjFam -ieq $cardFam) { return $true }
+    if ($cfg.PSObject.Properties['CharacterRegistry'] -and $null -ne $cfg.CharacterRegistry) {
+        $sRole = $subjFam.ToLowerInvariant()
+        $cRole = $cardFam.ToLowerInvariant()
+        if ($cfg.CharacterRegistry.Contains($subjFam)) { $sRole = ([string]$cfg.CharacterRegistry[$subjFam].Role).ToLowerInvariant() }
+        if ($cfg.CharacterRegistry.Contains($cardFam)) { $cRole = ([string]$cfg.CharacterRegistry[$cardFam].Role).ToLowerInvariant() }
+        if ($sRole -and $cRole -and $sRole -eq $cRole -and ($subjFam -in @('female', 'male') -or $cardFam -in @('female', 'male'))) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Test-PathExists([string]$p) {
@@ -352,16 +437,18 @@ $look = "$($TonePresets[$toneName]), $textureTail"
 $refImages = @(); if ($sb.PSObject.Properties['ref_images'] -and $sb.ref_images) { $refImages = @($sb.ref_images) }
 $refAudios = @(); if ($sb.PSObject.Properties['ref_audios'] -and $sb.ref_audios) { $refAudios = @($sb.ref_audios) }
 
+$canonGlobalRefs = @()
 foreach ($rp in $refImages) {
-    $inRoot = Test-PathUnderRoot ([string]$rp) '全局 ref_images'
-    if ($inRoot -and -not (Test-PathExists $rp)) {
+    $cRel = Resolve-CanonicalRelativePath ([string]$rp) '全局 ref_images'
+    $canonGlobalRefs += $(if ($null -ne $cRel) { $cRel } else { '' })
+    if ($null -ne $cRel -and -not (Test-PathExists $cRel)) {
         $msg = "ref_image 不存在: $rp"
         if ($IgnoreMissingPaths) { Add-Warn "[占位] $msg" } else { throw $msg }
     }
 }
 foreach ($rp in $refAudios) {
-    $inRoot = Test-PathUnderRoot ([string]$rp) '全局 ref_audios'
-    if ($inRoot -and -not (Test-PathExists $rp)) {
+    $cRelA = Resolve-CanonicalRelativePath ([string]$rp) '全局 ref_audios'
+    if ($null -ne $cRelA -and -not (Test-PathExists $cRelA)) {
         $msg = "ref_audio 不存在: $rp"
         if ($IgnoreMissingPaths) { Add-Warn "[占位] $msg" } else { throw $msg }
     }
@@ -422,46 +509,44 @@ function Test-ImageAspectCompliance([string]$RelOrAbsPath, [int]$TargetW, [int]$
 }
 
 function Test-FrameAnchorCompliance([string]$FramePath, [string]$Label, [string]$ExplicitKind, [bool]$IsMacroNoFace) {
-    if ([string]::IsNullOrWhiteSpace($FramePath)) { return }
-    $inRoot = Test-PathUnderRoot $FramePath $Label
-    if (-not $inRoot) { return }
-    $fNorm = $FramePath.Replace('\', '/')
+    if ([string]::IsNullOrWhiteSpace($FramePath)) { return $null }
+    $fNorm = Resolve-CanonicalRelativePath $FramePath $Label
+    if ([string]::IsNullOrWhiteSpace($fNorm)) { return $null }
+
     $wardrobePat = '(?i)(^|/)wardrobe/|(^|/)(nwd|fwd)[-_]'
     $hardBadPat  = '(?i)(^|/)anatomy-ref/|(^|/)pose[-_]'
     $macroPat    = '(?i)(^|/)macro[-_]'
     $bannedPats  = @($cfg.BannedIdentityPatterns)
-    $approvedPats = @($cfg.ApprovedIdentityPatterns)
 
     if ($fNorm -match $wardrobePat -or $fNorm -match $hardBadPat) {
-        Add-Block ("L0 首尾帧禁卡阻断（$Label）：禁止将服装卡/解剖图/姿势图（$FramePath）直接当作首尾帧！")
-        return
+        Add-Block ("L0 首尾帧禁卡阻断（$Label）：禁止将服装卡/解剖图/姿势图（$fNorm）直接当作首尾帧！")
+        return $fNorm
     }
     foreach ($bp in $bannedPats) {
         if ($bp -and ($fNorm -match $bp)) {
-            Add-Block ("L0 首尾帧禁卡阻断（$Label）：$FramePath 命中禁用角色卡黑名单，禁止绕过 ref_images 通过首尾帧喂入渲染！")
-            return
+            Add-Block ("L0 首尾帧禁卡阻断（$Label）：$fNorm 命中禁用角色卡黑名单，禁止绕过 ref_images 通过首尾帧喂入渲染！")
+            return $fNorm
         }
     }
     if ($fNorm -match $macroPat) {
-        if (-not ($IsMacroNoFace -and $ExplicitKind -eq 'scene')) {
-            Add-Block ("L0 首尾帧禁卡阻断（$Label）：macro 首帧（$FramePath）仅允许在 INSERT_MACRO + no_face:true + first_frame_kind:`"scene`" 时使用！")
+        if (-not ($IsMacroNoFace -and $ExplicitKind -eq 'scene' -and ($fNorm -match '(?i)^assets/macro[-_][^/]+$'))) {
+            Add-Block ("L0 首尾帧禁卡阻断（$Label）：macro 首帧（$fNorm）仅允许在 INSERT_MACRO + no_face:true + first_frame_kind:`"scene`" 时使用！")
         }
-        return
+        return $fNorm
     }
-    $isSyntheticPlaceholder = $IgnoreMissingPaths -and (-not (Test-PathExists $FramePath))
-    if ($isSyntheticPlaceholder) { return }
-
-    if ($ExplicitKind -eq 'scene') { return }
-    $isAllowedSceneDir = ($fNorm -match '(?i)(^|/)(assets/scenes|assets/examples/scenes|assets/examples/[^/]+/angles|output|runs)/') -and ($fNorm -notmatch '(?i)(^|/)runs/cards/')
-    if ($isAllowedSceneDir) { return }
-
-    foreach ($ap in $approvedPats) {
-        if ($ap -and ($fNorm -match $ap)) {
-            Add-Block ("L0 首尾帧身份卡误用阻断（$Label）：$FramePath 是角色身份参考卡而非场景首帧，请先渲染场景关键帧到 assets/scenes/（如确需作首帧请显式标 first_frame_kind:`"scene`"）")
-            return
-        }
+    if ($script:ApprovedFileSet.Contains($fNorm.ToLowerInvariant())) {
+        Add-Block ("L0 首尾帧身份卡误用阻断（$Label）：$fNorm 是角色身份参考卡而非场景首帧，禁止直接作首尾帧（即使声明 first_frame_kind:`"scene`" 也不放行）；请先渲染场景关键帧到 assets/scenes/")
+        return $fNorm
     }
-    Add-Block ("L0 首尾帧来源白名单阻断（$Label）：$FramePath 不在允许的场景首帧目录（assets/scenes/ | output/ | runs/）；请先生成场景首帧或显式标 first_frame_kind:`"scene`"")
+    $isSyntheticPlaceholder = $IgnoreMissingPaths -and (-not (Test-PathExists $fNorm))
+    if ($isSyntheticPlaceholder) { return $fNorm }
+
+    # 严格要求规范化后的真实路径必须位于允许的场景首帧目录（删除 first_frame_kind:"scene" 无条件放行逃生口）
+    $isAllowedSceneDir = ($fNorm -match '(?i)^(assets/scenes|assets/examples/scenes|assets/examples/[^/]+/angles|output|runs)/') -and ($fNorm -notmatch '(?i)^runs/cards/')
+    if ($isAllowedSceneDir) { return $fNorm }
+
+    Add-Block ("L0 首尾帧来源白名单阻断（$Label）：真实路径 $fNorm 不在允许的场景首帧目录（assets/scenes/ | output/ | runs/）；禁止用角色目录文件或自声明 first_frame_kind:`"scene`" 绕过")
+    return $fNorm
 }
 
 $segments = @()
@@ -481,7 +566,7 @@ foreach ($sg in @($sb.segments)) {
     if ($sg.PSObject.Properties['cut']) { $isCut = [bool]$sg.cut }
     if ($idx -eq 1) { $isCut = $true }   # 首段必然是切点
 
-    # ---------------- [前置硬门禁：无论是否手写 prompt 字段，全部强制执行 D7/D8/D9/D10/路径边界/白名单/槽位映射] ----------------
+    # ---------------- [前置硬门禁：无论是否手写 prompt 字段，全部按规范化真实路径 + 注册表 + 角色族别强制执行] ----------------
     # D8: no_face 严格 JSON 布尔类型校验（禁止 "false" / "True" / 0 / 1 等非布尔值绕过）
     $explicitNoFaceBool = $false
     if ($sg.PSObject.Properties['no_face'] -and $null -ne $sg.no_face) {
@@ -493,14 +578,27 @@ foreach ($sg in @($sb.segments)) {
     }
 
     $segSsPreUp = if ($sg.PSObject.Properties['shot_size'] -and $sg.shot_size) { ([string]$sg.shot_size).ToUpperInvariant() } else { '' }
+    $segAngPreLow = if ($sg.PSObject.Properties['angle'] -and $sg.angle) { ([string]$sg.angle).ToLowerInvariant() } else { '' }
     $rawPromptTxt = if ($sg.PSObject.Properties['prompt'] -and $sg.prompt) { [string]$sg.prompt } else { '' }
     $rawActionTxt = if ($sg.PSObject.Properties['action'] -and $sg.action) { [string]$sg.action } else { '' }
     $rawShotTxt   = if ($sg.PSObject.Properties['shot'] -and $sg.shot) { [string]$sg.shot } else { '' }
     $segSpeakerPre = if ($sg.PSObject.Properties['speaker']) { [int]$sg.speaker } else { 0 }
+    $segLinePre    = if ($sg.PSObject.Properties['line'] -and $sg.line) { ([string]$sg.line).Trim() } else { '' }
 
-    # 预解析 actor_beats 可见性三态（full | partial | absent；默认 full，保证 D6 不弱化）
+    $cueSpeakerIds = New-Object System.Collections.Generic.HashSet[int]
+    if ($sg.PSObject.Properties['dialogue_cues'] -and $sg.dialogue_cues) {
+        foreach ($dcPre in @($sg.dialogue_cues)) {
+            if ($dcPre.PSObject.Properties['speaker'] -and [int]$dcPre.speaker -gt 0) {
+                $null = $cueSpeakerIds.Add([int]$dcPre.speaker)
+            }
+        }
+    }
+
+    # 预解析 actor_beats 可见性三态（full | partial | absent），并对 absent 做说话人/正文交叉核对（防自声明逃生口）
     $coveredActorIds  = @{}
     $fullFaceActorIds = @{}
+    $partialActorIds  = @{}
+    $absentActorIds   = @{}
     $nonFaceActorIds  = @{}
     if ($sg.PSObject.Properties['actor_beats'] -and $sg.actor_beats) {
         foreach ($abPre in @($sg.actor_beats)) {
@@ -514,7 +612,23 @@ foreach ($sg in @($sb.segments)) {
                     $visState = 'full'
                 }
             }
-            if ($visState -in @('partial', 'absent')) {
+            if ($visState -eq 'absent') {
+                $absentConflict = @()
+                if ($segSpeakerPre -eq $abSidPre -and $segLinePre) { $absentConflict += "speaker=$abSidPre 且含台词" }
+                elseif ($segSpeakerPre -eq $abSidPre) { $absentConflict += "speaker=$abSidPre" }
+                if ($cueSpeakerIds.Contains($abSidPre)) { $absentConflict += "dialogue_cues 含 speaker=$abSidPre" }
+                if ($rawActionTxt -match "<Subject\s+$abSidPre>" -or $rawShotTxt -match "<Subject\s+$abSidPre>" -or $rawPromptTxt -match "<Subject\s+$abSidPre>") {
+                    $absentConflict += "shot/action/prompt 正文点名 <Subject $abSidPre>"
+                }
+                if ($absentConflict.Count -gt 0) {
+                    Add-Block ("L0 自声明矛盾阻断（第${idx}段）：<Subject $abSidPre> 声明 on_screen:`"absent`"，但本段存在冲突（$($absentConflict -join '；')）；画内仅手/背影请标 `"partial`"，露脸请补身份卡")
+                    $fullFaceActorIds[$abSidPre] = $true
+                } else {
+                    $absentActorIds[$abSidPre] = $true
+                    $nonFaceActorIds[$abSidPre] = $true
+                }
+            } elseif ($visState -eq 'partial') {
+                $partialActorIds[$abSidPre] = $true
                 $nonFaceActorIds[$abSidPre] = $true
             } else {
                 $fullFaceActorIds[$abSidPre] = $true
@@ -522,17 +636,21 @@ foreach ($sg in @($sb.segments)) {
         }
     }
 
-    # 逐段实际生效参考图（支持 ref_images: [] 清空空镜参考；与 Run-LongVideoPipeline.ps1 严格一致）
+    # 逐段实际生效参考图 -> 全部先行规范化为真实相对路径（彻底消灭 ../、//、./ 字符串伪装）
     $hasSegRefOverride = ($sg.PSObject.Properties['ref_images'] -and $null -ne $sg.ref_images)
     $effSegRefs = @(if ($hasSegRefOverride) { $sg.ref_images } else { $refImages })
+    $canonSegRefs = @()
     if ($hasSegRefOverride) {
         foreach ($srp in $effSegRefs) {
-            $inRootRef = Test-PathUnderRoot ([string]$srp) "第${idx}段 ref_images"
-            if ($inRootRef -and -not (Test-PathExists ([string]$srp))) {
+            $cSeg = Resolve-CanonicalRelativePath ([string]$srp) "第${idx}段 ref_images"
+            $canonSegRefs += $(if ($null -ne $cSeg) { $cSeg } else { '' })
+            if ($null -ne $cSeg -and -not (Test-PathExists $cSeg)) {
                 $msg = "第${idx}段 ref_image 不存在: $srp"
                 if ($IgnoreMissingPaths) { Add-Warn "[占位] $msg" } else { throw $msg }
             }
         }
+    } else {
+        $canonSegRefs = @($canonGlobalRefs)
     }
 
     # 判定是否存在全露脸出场角色（供 D9 & 缺卡检查统一复用）
@@ -552,55 +670,58 @@ foreach ($sg in @($sb.segments)) {
     $segExplicitNoFace = $explicitNoFaceBool -or $isPureInsertNoFace -or $isEmptySceneryNoRefs
     $isMacroNoFaceSeg = $explicitNoFaceBool -and ($segSsPreUp -eq 'INSERT_MACRO')
 
-    # 首帧 / 尾帧路径、存在性、画幅 + D10 禁卡/来源白名单门禁
+    # 首帧 / 尾帧规范化真实路径、存在性、画幅 + D10 禁卡/来源白名单门禁
     $ff = ''
+    $ffCanon = $null
     $ffKind = if ($sg.PSObject.Properties['first_frame_kind'] -and $sg.first_frame_kind) { ([string]$sg.first_frame_kind).Trim().ToLowerInvariant() } else { '' }
     if ($sg.PSObject.Properties['first_frame'] -and $sg.first_frame) { $ff = [string]$sg.first_frame }
     if ($ff -and -not $isCut) { Add-Warn "第${idx}段不是 cut 段，first_frame 会被管线忽略（first_frame 只在 cut 段生效）" }
     if ($isCut -and -not $ff) { Add-Warn "第${idx}段是切点但没有 first_frame，画质与人物一致性会靠 <Picture 1> 硬扛" }
     if ($ff) {
-        Test-FrameAnchorCompliance $ff "第${idx}段 first_frame" $ffKind $isMacroNoFaceSeg
-        if ((Resolve-WorkbenchPath $ff $Root).StartsWith($script:RootFullPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-            if (-not (Test-PathExists $ff)) {
+        $ffCanon = Test-FrameAnchorCompliance $ff "第${idx}段 first_frame" $ffKind $isMacroNoFaceSeg
+        if ($ffCanon) {
+            if (-not (Test-PathExists $ffCanon)) {
                 $msg = "第${idx}段 first_frame 不存在: $ff"
                 if ($IgnoreMissingPaths) { Add-Warn "[占位] $msg" } else { throw $msg }
             } elseif ($isCut) {
-                Test-ImageAspectCompliance $ff ([int]$P.width) ([int]$P.height) "第${idx}段 first_frame"
+                Test-ImageAspectCompliance $ffCanon ([int]$P.width) ([int]$P.height) "第${idx}段 first_frame"
             }
         }
     }
 
     $lf = ''
+    $lfCanon = $null
     $lfKind = if ($sg.PSObject.Properties['last_frame_kind'] -and $sg.last_frame_kind) { ([string]$sg.last_frame_kind).Trim().ToLowerInvariant() } else { '' }
     if ($sg.PSObject.Properties['last_frame'] -and $sg.last_frame) {
         $lf = [string]$sg.last_frame
-        Test-FrameAnchorCompliance $lf "第${idx}段 last_frame" $lfKind $isMacroNoFaceSeg
-        if ((Resolve-WorkbenchPath $lf $Root).StartsWith($script:RootFullPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-            if (-not (Test-PathExists $lf)) {
+        $lfCanon = Test-FrameAnchorCompliance $lf "第${idx}段 last_frame" $lfKind $isMacroNoFaceSeg
+        if ($lfCanon) {
+            if (-not (Test-PathExists $lfCanon)) {
                 $msg = "第${idx}段 last_frame 不存在: $lf"
                 if ($IgnoreMissingPaths) { Add-Warn "[占位] $msg" } else { throw $msg }
             } else {
-                Test-ImageAspectCompliance $lf ([int]$P.width) ([int]$P.height) "第${idx}段 last_frame"
+                Test-ImageAspectCompliance $lfCanon ([int]$P.width) ([int]$P.height) "第${idx}段 last_frame"
             }
         }
     }
 
-    # 预计算全局 <Picture G> -> 段内 <Picture S> 精确映射（支持多角色注册表，消除全局/段内槽位撞号）
+    # 预计算全局 <Picture G> -> 段内 <Picture S> 精确映射（全部基于规范化真实路径 + 注册表族别）
     $globalToSegPic = @{}
-    if ($hasSegRefOverride -and $effSegRefs.Count -gt 0) {
-        for ($gi = 0; $gi -lt $refImages.Count; $gi++) {
-            $gPath = ([string]$refImages[$gi]).Replace('\', '/').ToLowerInvariant()
+    if ($hasSegRefOverride -and $canonSegRefs.Count -gt 0) {
+        for ($gi = 0; $gi -lt $canonGlobalRefs.Count; $gi++) {
+            $gPath = ([string]$canonGlobalRefs[$gi]).ToLowerInvariant()
+            if (-not $gPath) { continue }
             $matchedIdx = 0
-            for ($si2 = 0; $si2 -lt $effSegRefs.Count; $si2++) {
-                if (([string]$effSegRefs[$si2]).Replace('\', '/').ToLowerInvariant() -eq $gPath) {
+            for ($si2 = 0; $si2 -lt $canonSegRefs.Count; $si2++) {
+                if (([string]$canonSegRefs[$si2]).ToLowerInvariant() -eq $gPath) {
                     $matchedIdx = $si2 + 1; break
                 }
             }
             if ($matchedIdx -eq 0) {
                 $gFam = Get-PathCharacterFamily $gPath
                 if ($gFam) {
-                    for ($si2 = 0; $si2 -lt $effSegRefs.Count; $si2++) {
-                        $sFam = Get-PathCharacterFamily ([string]$effSegRefs[$si2])
+                    for ($si2 = 0; $si2 -lt $canonSegRefs.Count; $si2++) {
+                        $sFam = Get-PathCharacterFamily ([string]$canonSegRefs[$si2])
                         if ($sFam -and $sFam -eq $gFam) {
                             $matchedIdx = $si2 + 1; break
                         }
@@ -630,71 +751,75 @@ foreach ($sg in @($sb.segments)) {
         }
     }
 
-    # L0 身份参考正向白名单硬闸（无论手写 prompt 还是结构化均强制执行；no_face 段仍拦截禁用裸卡/服装/解剖图）
-    $wardrobeRefPattern = '(?i)(^|[\\/])wardrobe[\\/]|(^|[\\/])(nwd|fwd)[-_]'
-    $hardBadRefPattern  = '(?i)(^|[\\/])anatomy-ref[\\/]|(^|[\\/])(macro|pose)[-_]'
-    $sceneRefPattern    = '(?i)(^|[\\/])scenes[\\/]|(^|[\\/])scene[-_]'
-    $approvedPatterns   = @($cfg.ApprovedIdentityPatterns)
+    # L0 身份参考显式登记白名单硬闸（严格作用于规范化真实路径；含 no_face 段也必须过白名单）
+    $wardrobeRefPattern = '(?i)(^|/)wardrobe/|(^|/)(nwd|fwd)[-_]'
+    $hardBadRefPattern  = '(?i)(^|/)anatomy-ref/|(^|/)(macro|pose)[-_]'
+    $sceneRefPattern    = '(?i)^(assets/scenes|assets/examples/scenes)/|(^|/)scene[-_]'
     $bannedPatterns     = @($cfg.BannedIdentityPatterns)
 
-    if ($effSegRefs.Count -gt 0) {
+    if ($canonSegRefs.Count -gt 0) {
         if ($segExplicitNoFace) {
-            # 无脸段纵深防御：允许 scenes/ 或已验收卡，但禁止夹带禁卡/裸卡/解剖/服装卡
-            foreach ($rNf in $effSegRefs) {
-                $rNfStr  = [string]$rNf
-                $rNfNorm = $rNfStr.Replace('\', '/')
-                if ($rNfStr -match $hardBadRefPattern -or $rNfStr -match $wardrobeRefPattern) {
-                    Add-Block ("L0 无脸段禁卡阻断（第${idx}段）：即使声明 no_face，也禁止将服装/解剖/姿势图（$rNfStr）喂入 ref_images")
+            # Step 5: 无脸段同样必须过黑名单 + 正向白名单（仅允许规范化 assets/scenes/ 或已显式登记的身份卡）
+            for ($ri = 0; $ri -lt $canonSegRefs.Count; $ri++) {
+                $rNfCanon = [string]$canonSegRefs[$ri]
+                if (-not $rNfCanon) { continue }
+                if ($rNfCanon -match $hardBadRefPattern -or $rNfCanon -match $wardrobeRefPattern) {
+                    Add-Block ("L0 无脸段禁卡阻断（第${idx}段）：即使声明 no_face，也禁止将服装/解剖/姿势图（$rNfCanon）喂入 ref_images")
                     continue
                 }
+                $hitNfBan = $false
                 foreach ($bp in $bannedPatterns) {
-                    if ($bp -and ($rNfNorm -match $bp)) {
-                        Add-Block ("L0 无脸段禁卡阻断（第${idx}段）：$rNfStr 命中禁用卡黑名单，禁止借 no_face 绕过渲染")
-                        break
-                    }
+                    if ($bp -and ($rNfCanon -match $bp)) { $hitNfBan = $true; break }
+                }
+                if ($hitNfBan) {
+                    Add-Block ("L0 无脸段禁卡阻断（第${idx}段）：$rNfCanon 命中禁用卡黑名单，禁止借 no_face 绕过渲染")
+                    continue
+                }
+                $isNfScene = ($rNfCanon -match '(?i)^(assets/scenes|assets/examples/scenes)/')
+                $isNfRegistered = $script:ApprovedFileSet.Contains($rNfCanon.ToLowerInvariant())
+                $isNfPlaceholder = $IgnoreMissingPaths -and (-not (Test-PathExists $rNfCanon))
+                if (-not ($isNfScene -or $isNfRegistered -or $isNfPlaceholder)) {
+                    Add-Block ("L0 无脸段白名单阻断（第${idx}段）：$rNfCanon 既非 assets/scenes/ 场景图，也未在 characters.registry 登记为已验收直投卡（禁止借 no_face 喂入母锚/未登记卡）")
                 }
             }
         } else {
             $approvedIdCount = 0
+            $distinctIdFamilies = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
             $wardrobeRefs = @()
             $sceneRefs    = @()
             $unapprovedRefs = @()
-            for ($ri = 0; $ri -lt $effSegRefs.Count; $ri++) {
-                $rStr  = [string]$effSegRefs[$ri]
-                $rNorm = $rStr.Replace('\', '/')
-                if ($rStr -match $hardBadRefPattern) {
-                    Add-Block ("L0 身份参考白名单阻断（第${idx}段）：禁止将解剖/姿势图（$rStr）放入 ref_images 当身份源！请改用已验收角色身份卡")
-                } elseif ($rStr -match $wardrobeRefPattern) {
-                    $wardrobeRefs += [pscustomobject]@{ idx1 = ($ri + 1); path = $rStr }
-                } elseif ($rStr -match $sceneRefPattern) {
-                    $sceneRefs += [pscustomobject]@{ idx1 = ($ri + 1); path = $rStr }
+            for ($ri = 0; $ri -lt $canonSegRefs.Count; $ri++) {
+                $rCanon = [string]$canonSegRefs[$ri]
+                if (-not $rCanon) { continue }
+                if ($rCanon -match $hardBadRefPattern) {
+                    Add-Block ("L0 身份参考白名单阻断（第${idx}段）：禁止将解剖/姿势图（$rCanon）放入 ref_images 当身份源！请改用已登记角色身份卡")
+                } elseif ($rCanon -match $wardrobeRefPattern) {
+                    $wardrobeRefs += [pscustomobject]@{ idx1 = ($ri + 1); path = $rCanon }
+                } elseif ($rCanon -match $sceneRefPattern) {
+                    $sceneRefs += [pscustomobject]@{ idx1 = ($ri + 1); path = $rCanon }
                 } else {
                     $hitBanned = $false
                     foreach ($bp in $bannedPatterns) {
-                        if ($bp -and ($rNorm -match $bp)) { $hitBanned = $true; break }
+                        if ($bp -and ($rCanon -match $bp)) { $hitBanned = $true; break }
                     }
                     if ($hitBanned) {
-                        $unapprovedRefs += $rStr
+                        $unapprovedRefs += $rCanon
                     } else {
-                        $isApproved = $false
-                        $isSyntheticPlaceholder = $IgnoreMissingPaths -and (-not (Test-PathExists $rStr))
-                        if ($isSyntheticPlaceholder) {
-                            $isApproved = $true
-                        } elseif ($approvedPatterns.Count -gt 0) {
-                            foreach ($ap in $approvedPatterns) {
-                                if ($ap -and ($rNorm -match $ap)) { $isApproved = $true; break }
-                            }
-                        }
+                        $isSyntheticPlaceholder = $IgnoreMissingPaths -and (-not (Test-PathExists $rCanon))
+                        $isApproved = $isSyntheticPlaceholder -or $script:ApprovedFileSet.Contains($rCanon.ToLowerInvariant())
                         if ($isApproved) {
                             $approvedIdCount++
+                            $cf = Get-PathCharacterFamily $rCanon
+                            $famKey = if ($cf) { $cf } else { "placeholder_$ri" }
+                            $null = $distinctIdFamilies.Add($famKey)
                         } else {
-                            $unapprovedRefs += $rStr
+                            $unapprovedRefs += $rCanon
                         }
                     }
                 }
             }
             foreach ($ur in $unapprovedRefs) {
-                Add-Block ("L0 身份参考白名单阻断（第${idx}段）：$ur 不在已验收身份卡白名单内（禁止使用裸卡/旧人卡/直视母锚/未验收卡当身份源）；允许集合见 workbench.config.json characters.approved_identity_patterns 与 characters.registry")
+                Add-Block ("L0 身份参考白名单阻断（第${idx}段）：真实路径 $ur 未在 characters.registry 显式登记为已验收直投身份卡（禁止裸卡/旧人卡/直视母锚/未登记改名卡）；登记清单见 workbench.config.json characters.registry")
             }
             foreach ($wrInfo in $wardrobeRefs) {
                 if ($approvedIdCount -eq 0 -or $segMappedSubjSlots.Contains([int]$wrInfo.idx1)) {
@@ -708,6 +833,10 @@ foreach ($sg in @($sb.segments)) {
                     Add-Block ("L0 身份参考白名单阻断（第${idx}段）：禁止将场景/首帧图（$($srInfo.path)）绑为角色身份源（<Picture $($srInfo.idx1)>）或脱离角色卡单独喂入；空镜请设 `"no_face`": true 或 shot_size=`"INSERT`"")
                 }
             }
+            # Step 4: 双人镜 two-shot 必须具备 >= 2 个不同角色的已登记身份卡（防止删掉一方 beat 或单卡冒充双人镜）
+            if ($segAngPreLow -eq 'two-shot' -and $partialActorIds.Count -eq 0 -and $distinctIdFamilies.Count -lt 2) {
+                Add-Block ("L0 双人镜身份卡数量不足阻断（第${idx}段）：angle='two-shot' 至少需要 2 个不同角色的已登记身份卡（当前仅 $($distinctIdFamilies.Count) 个）；禁止单卡冒充双人镜或删掉另一方 beat 绕过锁脸")
+            }
         }
     }
 
@@ -716,19 +845,31 @@ foreach ($sg in @($sb.segments)) {
         Add-Block ("L0 身份标签禁止静默删除（第${idx}段）：本段设 ref_images: [] 但非显式无脸空镜（未设布尔 no_face:true 且非无角色 INSERT）；清空参考卡会导致模型随机换脸，请补角色身份卡或明确标 `"no_face`": true")
     }
 
-    # 直接给了成品 prompt 就原样使用（但前置身份/首帧/no_face/缺卡门禁已强制执行）
+    # 直接给了成品 prompt 就原样使用（但前置身份/首帧/no_face/缺卡/族别绑定门禁已强制执行）
     $composed = ''
     if ($rawPromptTxt) {
-        if (-not $segExplicitNoFace -and $effSegRefs.Count -gt 0) {
+        if (-not $segExplicitNoFace -and $canonSegRefs.Count -gt 0) {
             foreach ($sChkP in $subjects) {
                 $sidP = [int]$sChkP.id
                 if ($nonFaceActorIds.ContainsKey($sidP)) { continue }
                 $isActiveP = ($segSpeakerPre -eq $sidP) -or $fullFaceActorIds.ContainsKey($sidP) -or ($rawPromptTxt -match "<Subject\s+$sidP>")
                 if ($isActiveP) {
                     $gSlotP = if ($sChkP.PSObject.Properties['picture'] -and [int]$sChkP.picture -gt 0) { [int]$sChkP.picture } else { 0 }
-                    $hasMappedCard = if ($hasSegRefOverride) { ($gSlotP -gt 0 -and $globalToSegPic.ContainsKey($gSlotP)) } else { ($gSlotP -gt 0 -and $gSlotP -le $effSegRefs.Count) }
-                    if (-not $hasMappedCard) {
+                    $segSlotP = 0
+                    if ($gSlotP -gt 0) {
+                        if ($hasSegRefOverride) { if ($globalToSegPic.ContainsKey($gSlotP)) { $segSlotP = [int]$globalToSegPic[$gSlotP] } }
+                        elseif ($gSlotP -le $canonSegRefs.Count) { $segSlotP = $gSlotP }
+                    }
+                    if ($segSlotP -le 0) {
                         Add-Block ("L0 角色身份卡缺失阻断（第${idx}段 prompt 模式）：<Subject $sidP> 在本段出场但未匹配到有效身份参考卡；请补齐对应角色卡，若本段仅手/背影请标 on_screen:`"partial`"，不出脸请设 `"no_face`": true")
+                    } else {
+                        $subjFamP = Get-SubjectCharacterFamily $sChkP $canonGlobalRefs
+                        $cPathP = [string]$canonSegRefs[$segSlotP - 1]
+                        $cFamP = Get-PathCharacterFamily $cPathP
+                        $isPhP = $IgnoreMissingPaths -and (-not (Test-PathExists $cPathP))
+                        if ($subjFamP -and -not (Test-FamilyMatch $subjFamP $cFamP $isPhP)) {
+                            Add-Block ("L0 角色与身份卡族别不匹配阻断（第${idx}段 prompt 模式）：<Subject $sidP> 期望族别 '$subjFamP'，但 <Picture $segSlotP> ($cPathP) 属于 '$cFamP'！禁止互换或错绑角色卡")
+                        }
                     }
                 }
             }
@@ -1013,8 +1154,8 @@ foreach ($sg in @($sb.segments)) {
                 $sDesc = [regex]::Replace($sDesc, '\s*\(\s*\)', '')
                 $sDesc = ([regex]::Replace($sDesc, '\s{2,}', ' ') -replace '\s+,', ',').Trim()
             }
-            # P0 #4: 全露脸出场角色必须有对应身份卡（on_screen:"partial"|"absent" 免脸卡；不写 <Picture> 标签不得成为免检通道）
-            if (-not $segExplicitNoFace -and $effSegRefs.Count -gt 0) {
+            # P0 #4 + Step 4: 全露脸出场角色必须有对应且族别一致的身份卡（on_screen:"partial"|"absent" 免脸卡；不写 <Picture> 标签不得绕过；互换或跨族别错绑角色卡直接阻断）
+            if (-not $segExplicitNoFace -and $canonSegRefs.Count -gt 0) {
                 $sidInt = [int]$s.id
                 $isNonFaceSubj = $nonFaceActorIds.ContainsKey($sidInt)
                 $isActiveSubj = (-not $isNonFaceSubj) -and (
@@ -1022,8 +1163,38 @@ foreach ($sg in @($sb.segments)) {
                     $fullFaceActorIds.ContainsKey($sidInt) -or
                     ($rawActionTxt -match "<Subject\s+$sidInt>")
                 )
-                if ($isActiveSubj -and $sDesc -notmatch '<Picture\s+\d+>') {
-                    Add-Block ("L0 角色身份卡缺失阻断（第${idx}段）：<Subject $sidInt> 在本段出场但未匹配到任何有效身份参考卡（<Picture> 被剥离、未标注或 ref_images 缺少该角色卡）；请补齐对应角色卡，仅手/背影请标 on_screen:`"partial`"，全段不出脸请设 `"no_face`": true")
+                if ($isActiveSubj) {
+                    $remappedPics = @([regex]::Matches($sDesc, '<Picture\s+(\d+)>', 'IgnoreCase') | ForEach-Object { [int]$_.Groups[1].Value })
+                    if ($remappedPics.Count -eq 0) {
+                        Add-Block ("L0 角色身份卡缺失阻断（第${idx}段）：<Subject $sidInt> 在本段出场但未匹配到任何有效身份参考卡（<Picture> 被剥离、未标注或 ref_images 缺少该角色卡）；请补齐对应角色卡，仅手/背影请标 on_screen:`"partial`"，全段不出脸请设 `"no_face`": true")
+                    } else {
+                        $subjFamS = Get-SubjectCharacterFamily $s $canonGlobalRefs
+                        $boundIndices = New-Object System.Collections.Generic.HashSet[int]
+                        foreach ($rpIdx in $remappedPics) { if ($rpIdx -ge 1 -and $rpIdx -le $canonSegRefs.Count) { $null = $boundIndices.Add($rpIdx) } }
+                        $gPrim = if ($s.PSObject.Properties['picture'] -and [int]$s.picture -gt 0) { [int]$s.picture } else { 0 }
+                        $segPrim = 0
+                        if ($gPrim -gt 0) {
+                            if ($hasSegRefOverride) { if ($globalToSegPic.ContainsKey($gPrim)) { $segPrim = [int]$globalToSegPic[$gPrim] } }
+                            elseif ($gPrim -le $canonSegRefs.Count) { $segPrim = $gPrim }
+                        }
+                        if ($segPrim -ge 1 -and $segPrim -le $canonSegRefs.Count) { $null = $boundIndices.Add($segPrim) }
+                        $hasMatchingIdCard = $false
+                        foreach ($bIdx in $boundIndices) {
+                            $cPathS = [string]$canonSegRefs[$bIdx - 1]
+                            if (-not $cPathS) { continue }
+                            $isSceneCard = ($cPathS -match '(?i)^(assets/scenes|assets/examples/scenes)/')
+                            $cFamS = Get-PathCharacterFamily $cPathS
+                            $isPhS = $IgnoreMissingPaths -and (-not (Test-PathExists $cPathS))
+                            if ($cFamS -and $subjFamS -and -not (Test-FamilyMatch $subjFamS $cFamS $isPhS)) {
+                                Add-Block ("L0 角色与身份卡族别不匹配阻断（第${idx}段）：<Subject $sidInt> 期望族别 '$subjFamS'，但 <Picture $bIdx> ($cPathS) 属于 '$cFamS'！禁止互换或跨族别错绑角色卡")
+                            } elseif (-not $isSceneCard -and (Test-FamilyMatch $subjFamS $cFamS $isPhS)) {
+                                $hasMatchingIdCard = $true
+                            }
+                        }
+                        if (-not $hasMatchingIdCard -and $subjFamS) {
+                            Add-Block ("L0 角色与身份卡族别不匹配阻断（第${idx}段）：<Subject $sidInt>（族别 '$subjFamS'）未绑定到任何匹配的本角色身份卡！")
+                        }
+                    }
                 }
             }
             $null = $lines.Add("- <Subject $($s.id)>: $sDesc")
@@ -1111,9 +1282,10 @@ foreach ($sg in @($sb.segments)) {
         $(if ($sg.PSObject.Properties['depth_layers']) { [string]$sg.depth_layers } else { '' }),
         $(if ($ffResolved) { [IO.Path]::GetFileNameWithoutExtension($ffResolved) } else { '' })
     ) -join ' ')
-    $isNonStandingPose = ($segSsUp -in @('INSERT', 'INSERT_MACRO')) -or
+    $isCloseUpCouple = ($segSsUp -in @('CU', 'ECU')) -and ($segAngLow -eq 'two-shot')
+    $isNonStandingPose = ($segSsUp -in @('CU', 'ECU', 'INSERT', 'INSERT_MACRO')) -or
         ($segAngLow -in @('high', 'low', 'ots-l', 'ots-r', 'overhead', 'pov')) -or
-        ($geomCtxTxt -match '(?i)\b(bed|mattress|lying|lie on|lies on|kneel|kneeling|sitting|sit on|sitbed|seated|couch|sofa|kiss|embrace|bent over|on all fours|pillow|sheets|prone|bedside)\b|床|躺|坐|跪|抱|吻')
+        ($geomCtxTxt -match '(?i)\b(bed|mattress|lying|lie on|lies on|kneel|kneeling|sitting|sit on|sitbed|seated|couch|sofa|kiss|nearkiss|embrace|bent over|on all fours|pillow|sheets|prone|bedside)\b|床|躺|坐|跪|抱|吻')
     $isStandingTwoShot = $reqGeom -or (
         ($segAngLow -eq 'two-shot' -and -not $isNonStandingPose) -or
         (
@@ -1122,14 +1294,17 @@ foreach ($sg in @($sb.segments)) {
             ($geomCtxTxt -match '(?i)\b(standing|stand side by side|standing face|walk|walking|strolling)\b|站立|并肩站|站着|散步')
         )
     )
-    if (-not $DryRun -and -not $skipGeom -and $ffResolved -and (Test-Path -LiteralPath $ffResolved) -and $isStandingTwoShot -and (Test-Path -LiteralPath $geomScript)) {
+    if (-not $DryRun -and -not $skipGeom -and $ffResolved -and (Test-Path -LiteralPath $ffResolved) -and ($isStandingTwoShot -or $isCloseUpCouple) -and (Test-Path -LiteralPath $geomScript)) {
         try {
-            $gJson = & powershell -NoProfile -ExecutionPolicy Bypass -File $geomScript -Image $ffResolved -Json 2>$null
+            $geomRunArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $geomScript, '-Image', $ffResolved, '-Json')
+            if ($isCloseUpCouple -and -not $reqGeom) { $geomRunArgs += '-CloseUpMode' }
+            $gJson = & powershell @geomRunArgs 2>$null
             if ($gJson) {
                 $gObj = (@($gJson) -join "`n") | ConvertFrom-Json
                 if (-not $gObj.ok) {
                     $reasons = if ($gObj.fails) { ($gObj.fails -join '; ') } else { $gObj.error }
-                    Add-Block ("L0 角色几何门禁未通过（第${idx}段首帧 $([IO.Path]::GetFileName($ffResolved))）：$reasons（严禁进 8190；请重出站立首帧对齐近乎平视身高差与紧致肩颈；非站立/抱姿/特写可显式设 skip_geometry_check:true）")
+                    $modeTag = if ($isCloseUpCouple -and -not $reqGeom) { '特写相似度' } else { '角色几何' }
+                    Add-Block ("L0 ${modeTag}门禁未通过（第${idx}段首帧 $([IO.Path]::GetFileName($ffResolved))）：$reasons（严禁进 8190；非站立/抱姿/特写可显式设 skip_geometry_check:true）")
                 }
             }
         } catch {
