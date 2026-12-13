@@ -721,6 +721,13 @@ function Stitch-Segments([string[]]$Files, [string]$OutFile, [int]$OverlapFrames
 function Build-SegMeta([int]$Idx, [string]$PromptSha, [string]$TplSha, [int]$W, [int]$H, [int]$Frames, [int]$ActualFrames) {
     $samplerName = if ($job.PSObject.Properties['sampler_name'] -and $job.sampler_name) { [string]$job.sampler_name } else { 'euler' }
     $schedName = if ($job.PSObject.Properties['scheduler'] -and $job.scheduler) { [string]$job.scheduler } else { 'simple' }
+    $segRefObj = $job.segments[$Idx - 1]
+    $ffRawPath = if ($segRefObj.PSObject.Properties['first_frame'] -and $segRefObj.first_frame) { [string]$segRefObj.first_frame } else { '' }
+    $lfRawPath = if ($segRefObj.PSObject.Properties['last_frame'] -and $segRefObj.last_frame) { [string]$segRefObj.last_frame } else { '' }
+    $effRefsArr = if ($segRefObj.PSObject.Properties['ref_images'] -and $null -ne $segRefObj.ref_images) { @($segRefObj.ref_images | ForEach-Object { [string]$_ }) } else { @($job.ref_images | ForEach-Object { [string]$_ }) }
+    $gaRawPath = if ($segGuideAudioPaths.ContainsKey($Idx)) { [string]$segGuideAudioPaths[$Idx] } else { '' }
+    $pTxt = [string]$segRefObj.prompt
+    $pPrev = if ($pTxt.Length -gt 240) { $pTxt.Substring(0, 240) + '...' } else { $pTxt }
     return [ordered]@{
         run_id = $runId
         segment_id = $Idx
@@ -734,12 +741,17 @@ function Build-SegMeta([int]$Idx, [string]$PromptSha, [string]$TplSha, [int]$W, 
         sampler_name = $samplerName
         scheduler = $schedName
         prompt_sha256 = $PromptSha
+        prompt_preview = $pPrev
         template_sha256 = $TplSha
         ref_images_sha256 = ($refImgHashes -join ',')
+        seg_ref_images_paths = $effRefsArr
         seg_ref_images_sha256 = $segRefImgHashes[$Idx]
         ref_audios_sha256 = ($refAudHashes -join ',')
+        first_frame_path = $ffRawPath
         first_frame_sha256 = $segFirstFrameHashes[$Idx]
+        last_frame_path = $lfRawPath
         last_frame_sha256 = $segLastFrameHashes[$Idx]
+        guide_audio_path = $gaRawPath
         guide_audio_sha256 = $segGuideAudioHashes[$Idx]
         created_at = (Get-Date -Format o)
     }

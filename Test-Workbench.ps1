@@ -31,9 +31,9 @@ Assert-Test 'PowerShell AST syntax & UTF-8 BOM (all core .ps1)' {
     $core = @(
         'WorkbenchConfig.ps1', 'Check-Environment.ps1', 'Test-Workbench.ps1',
         'New-H3Job.ps1', 'Run-LongVideoPipeline.ps1', 'Mix-DialogueAudio.ps1',
-        'Audit-Episode.ps1', 'Verify-CoupleGeometry.ps1', 'Measure-FaceSimilarity.ps1',
+        'Audit-Episode.ps1', 'Verify-CoupleGeometry.ps1', 'Verify-FirstFrameIdentity.ps1', 'Measure-FaceSimilarity.ps1',
         'Verify-MultiAngleLock.ps1', 'QC-Segment.ps1', 'Clean-JobIntermediates.ps1',
-        'Lock-Gpu.ps1', 'Start-ComfyH3.ps1', 'Interpolate-Video.ps1', 'Render-RefImage.ps1', 'Set-RenderMode.ps1', 'New-Storyboard.ps1'
+        'Lock-Gpu.ps1', 'Start-ComfyH3.ps1', 'Interpolate-Video.ps1', 'Render-RefImage.ps1', 'Set-RenderMode.ps1', 'New-Storyboard.ps1', 'New-DeliveryManifest.ps1'
     )
     foreach ($fn in $core) {
         $fp = Join-Path $Root $fn
@@ -178,7 +178,7 @@ Assert-Test 'New-H3Job.ps1 compiles both Chinese & English storyboards cleanly i
         tone = 'neutral'
         audio_mode = 'breeze_lipsync'
         ref_images = @('assets/placeholder_a.png')
-        subjects = @([ordered]@{ id = 1; picture = 1; desc = 'A calm young traveler in a beige coat.' })
+        subjects = @([ordered]@{ id = 1; picture = 1; desc = 'A calm young traveler in <Picture 1>, wearing a beige coat.' })
         segments = @(
             [ordered]@{
                 cut = $true; first_frame = 'assets/placeholder_a.png'; shot_size = 'MCU'; angle = 'eye'; camera_move = 'dolly-track-steady'
@@ -457,9 +457,130 @@ print('TIER_WIRING_OK')
 
         # 10E: Trap 1 & 2 pipeline guards present in Run-LongVideoPipeline.ps1
         $pipeTxt = Get-Content -LiteralPath (Join-Path $Root 'Run-LongVideoPipeline.ps1') -Raw -Encoding utf8
-        foreach ($tok in @('function Test-SegReusable', 'seg_ref_images_sha256', 'guide_audio_sha256', 'meta missing first_frame_sha256')) {
+        foreach ($tok in @('function Test-SegReusable', 'seg_ref_images_sha256', 'guide_audio_sha256', 'meta missing first_frame_sha256', 'first_frame_path', 'seg_ref_images_paths')) {
             if ($pipeTxt -notmatch [regex]::Escape($tok)) { throw "Run-LongVideoPipeline.ps1 missing guard: $tok" }
         }
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 11. EP04 P0 Identity Gates: non-identity ref whitelist, no silent empty-ref tag strip, active-character pairing
+Assert-Test 'EP04 P0 Identity Gates: blocks wardrobe/nwd refs, blocks silent empty-ref strip, blocks missing male ref' {
+    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) "h3_ep04_p0_$([guid]::NewGuid().ToString('N').Substring(0,8))"
+    $null = New-Item -ItemType Directory -Path $tmpDir -Force
+    try {
+        # 11A: wardrobe/nwd-01.png MUST be hard-blocked by identity whitelist
+        $sbWard = Join-Path $tmpDir 'bad_wardrobe.json'
+        $oWard = [ordered]@{
+            job_name = 'test-bad-wardrobe'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/lead/wardrobe/nwd-01.png')
+            subjects = @([ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' })
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/s1.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                shot = 'warm study room'; depth_layers = 'lamp, subject, shelf'; action = '<Subject 1> reads calmly'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbWard, ($oWard | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $o1 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbWard -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rc1 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        if ($rc1 -eq 0 -or (($o1 | Out-String) -notmatch '身份参考白名单阻断')) { throw "Wardrobe ref failed to block (rc=$rc1)" }
+
+        # 11B: ref_images: [] on face segment (without no_face:true) MUST be hard-blocked
+        $sbEmpty = Join-Path $tmpDir 'bad_empty_ref.json'
+        $oEmpty = [ordered]@{
+            job_name = 'test-bad-empty'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/lead-side.png')
+            subjects = @([ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' })
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/s1.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                ref_images = @()
+                shot = 'warm study room'; depth_layers = 'lamp, subject, shelf'; action = '<Subject 1> turns toward window'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbEmpty, ($oEmpty | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $o2 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbEmpty -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rc2 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        if ($rc2 -eq 0 -or (($o2 | Out-String) -notmatch '身份标签禁止静默删除')) { throw "Silent empty-ref strip failed to block (rc=$rc2)" }
+
+        # 11C: Active Subject 2 (man) without male card in seg ref_images MUST be hard-blocked
+        $sbNoMale = Join-Path $tmpDir 'bad_no_male.json'
+        $oNoMale = [ordered]@{
+            job_name = 'test-bad-nomale'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/female-side-3q-right.png', 'assets/male-side-3q-left.png')
+            subjects = @(
+                [ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' },
+                [ordered]@{ id = 2; picture = 2; desc = 'The man in <Picture 2>' }
+            )
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/s1.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                ref_images = @('assets/female-side-3q-right.png')
+                shot = 'warm study room'; depth_layers = 'lamp, couple, shelf'; action = '<Subject 1> and <Subject 2> converse quietly'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbNoMale, ($oNoMale | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $o3 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbNoMale -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rc3 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        if ($rc3 -eq 0 -or (($o3 | Out-String) -notmatch '角色身份卡缺失阻断')) { throw "Missing male card for active Subject 2 failed to block (rc=$rc3)" }
+
+        # 11D: Omitting <Picture> tags from subjects[].desc MUST NOT bypass active-character pairing (P0-2)
+        $sbNoTag = Join-Path $tmpDir 'bad_nopictag.json'
+        $oNoTag = [ordered]@{
+            job_name = 'test-bad-nopictag'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/female-side-3q-right.png')
+            subjects = @(
+                [ordered]@{ id = 1; picture = 1; desc = 'The woman without tag' },
+                [ordered]@{ id = 2; picture = 1; desc = 'The man without tag' }
+            )
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/s1.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                shot = 'warm study room'; depth_layers = 'lamp, couple, shelf'; action = '<Subject 1> and <Subject 2> talk'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbNoTag, ($oNoTag | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $o4 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbNoTag -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rc4 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        if ($rc4 -eq 0 -or (($o4 | Out-String) -notmatch '角色身份卡缺失阻断')) { throw "Missing <Picture> tag bypassed pairing check (rc=$rc4)" }
+
+        # 11E: INSERT + no_face:true + scene ref MUST PASS (P1-4 no false kill)
+        $sbInsScene = Join-Path $tmpDir 'ok_insert_scene.json'
+        $oInsScene = [ordered]@{
+            job_name = 'test-ok-insert-scene'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/female-side-3q-right.png')
+            subjects = @([ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' })
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/s1.png'; shot_size = 'INSERT'; no_face = $true; angle = 'high'; eyeline = 'down'; camera_move = 'locked-off'
+                ref_images = @('assets/scenes/desk-key.png')
+                shot = 'keys on dark desk'; depth_layers = 'desk edge, key, soft room'; action = 'hand turns key'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbInsScene, ($oInsScene | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $o5 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbInsScene -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Valid INSERT+no_face+scene was falsely blocked: $($o5 | Out-String)" }
+
+        # 11F: Parallel wardrobe card alongside approved identity cards (slot 3, not bound to Subject) MUST WARN, NOT BLOCK
+        $sbParWard = Join-Path $tmpDir 'ok_parallel_wardrobe.json'
+        $oParWard = [ordered]@{
+            job_name = 'test-ok-par-ward'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/female-side-3q-right.png', 'assets/male-side-3q-left.png')
+            subjects = @(
+                [ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' },
+                [ordered]@{ id = 2; picture = 2; desc = 'The man in <Picture 2>' }
+            )
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/s1.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                ref_images = @('assets/female-side-3q-right.png', 'assets/male-side-3q-left.png', 'assets/wardrobe/nwd-01.png')
+                shot = 'warm study room'; depth_layers = 'lamp, couple, shelf'; action = '<Subject 1> and <Subject 2> converse'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbParWard, ($oParWard | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $o6 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbParWard -OutDir $tmpDir -Force -IgnoreMissingPaths -AllowNonOptimal 2>&1
+        $t6 = ($o6 | Out-String)
+        if ($LASTEXITCODE -ne 0 -or ($t6 -notmatch '服装卡并列参考提示')) { throw "Parallel wardrobe ref should WARN not BLOCK: $t6" }
     } finally {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }

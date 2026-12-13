@@ -149,6 +149,7 @@ function Get-WorkbenchConfig {
     # Character refs (resolved to absolute paths when configured)
     $maleRefs = @(& $getVal $raw @('characters', 'male_refs') @() | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath $_ $root })
     $femaleRefs = @(& $getVal $raw @('characters', 'female_refs') @() | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath $_ $root })
+    $approvedIdPatterns = @(& $getVal $raw @('characters', 'approved_identity_patterns') @() | Where-Object { $_ } | ForEach-Object { [string]$_ })
 
     return [pscustomobject]@{
         Root                 = $root
@@ -204,6 +205,7 @@ function Get-WorkbenchConfig {
         RecommendedRefPolicy  = [string](& $getVal $raw @('defaults', 'recommended_ref_policy') 'Keep <=2 refs per segment; use off-camera side refs for side/dialogue shots')
         MaleRefs             = $maleRefs
         FemaleRefs           = $femaleRefs
+        ApprovedIdentityPatterns = $approvedIdPatterns
         Geometry             = [pscustomobject]@{
             EyeDeltaMin      = [double](& $getVal $raw @('characters', 'couple_geometry', 'eye_delta_min') 0.15)
             EyeDeltaMax      = [double](& $getVal $raw @('characters', 'couple_geometry', 'eye_delta_max') 0.38)

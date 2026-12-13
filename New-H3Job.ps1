@@ -66,6 +66,9 @@ if ($ListGates) {
     @(
         '  - L0 画幅偏差 > 8%（first_frame / last_frame 与目标预设宽高比不符）'
         '  - L0 显存悬崖 > 145,000 tokens（672x1184<=141f | 576x1024/1024x576<=209f | 480x832/832x480<=260f）'
+        '  - L0 身份参考白名单：禁止将 wardrobe/ / nwd- / fwd- / anatomy-ref/ / macro- / pose- 喂入 ref_images，禁止将 scenes/ 绑到角色身份槽位'
+        '  - L0 禁止静默删身份标签：带脸段写 ref_images: [] 且未声明 no_face:true（或非 INSERT/WS 空镜）直接阻断'
+        '  - L0 角色身份卡成对校验：出场角色（speaker / actor_beats / <Subject N>）未匹配到任何有效 <Picture> 卡时直接阻断'
         '  - L0 看镜头自相矛盾 G1：非 POV 段 shot/action/actor_beats/depth_layers 出现正向 to the lens / at the camera / into the camera / toward the camera（POV 放行须同时满足 eyeline=direct-camera 且声明镜头即对方眼睛）'
         '  - L0 台词一致性 R20：同段 line 与 dialogue_cues[].text 拼接结果逐字符不一致'
         '  - L0 站立双人几何门禁：angle=two-shot 或双人站立首帧（自动排除床/卧/坐/跪/拥抱/插入镜；可设 skip_geometry_check:true 跳过或 require_geometry_check:true 强制）调用 Verify-CoupleGeometry.ps1 未通过（仅正式编译执行）'
@@ -449,6 +452,63 @@ foreach ($sg in @($sb.segments)) {
                 }
             }
         }
+        # P0 #2 / P0-1 / P1-4 身份参考正向白名单硬闸（先判 no_face 空镜放行，再区分：已验收身份卡 / 并列服装参考 WARN / 场景参考 / 未验收坏卡 BLOCK）
+        $preSsUp = if ($sg.PSObject.Properties['shot_size'] -and $sg.shot_size) { ([string]$sg.shot_size).ToUpperInvariant() } else { '' }
+        $preExplicitNoFace = ($sg.PSObject.Properties['no_face'] -and [bool]$sg.no_face) -or ($preSsUp -in @('INSERT', 'INSERT_MACRO', 'WS', 'WIDE'))
+        $wardrobeRefPattern = '(?i)(^|[\\/])wardrobe[\\/]|(^|[\\/])(nwd|fwd)[-_]'
+        $hardBadRefPattern  = '(?i)(^|[\\/])anatomy-ref[\\/]|(^|[\\/])(macro|pose)[-_]'
+        $sceneRefPattern    = '(?i)(^|[\\/])scenes[\\/]|(^|[\\/])scene[-_]'
+        $approvedPatterns   = @($cfg.ApprovedIdentityPatterns)
+        $subjPicSlots       = @($subjects | Where-Object { $_.PSObject.Properties['picture'] -and [int]$_.picture -gt 0 } | ForEach-Object { [int]$_.picture })
+
+        if (-not $preExplicitNoFace -and $effSegRefs.Count -gt 0) {
+            $approvedIdCount = 0
+            $wardrobeRefs = @()
+            $sceneRefs    = @()
+            $unapprovedRefs = @()
+            for ($ri = 0; $ri -lt $effSegRefs.Count; $ri++) {
+                $rStr  = [string]$effSegRefs[$ri]
+                $rNorm = $rStr.Replace('\', '/')
+                if ($rStr -match $hardBadRefPattern) {
+                    Add-Block ("L0 身份参考白名单阻断（第${idx}段）：禁止将解剖/姿势图（$rStr）放入 ref_images 当身份源！请改用已验收角色身份卡")
+                } elseif ($rStr -match $wardrobeRefPattern) {
+                    $wardrobeRefs += [pscustomobject]@{ idx1 = ($ri + 1); path = $rStr }
+                } elseif ($rStr -match $sceneRefPattern) {
+                    $sceneRefs += [pscustomobject]@{ idx1 = ($ri + 1); path = $rStr }
+                } else {
+                    $isApproved = $true
+                    if ($approvedPatterns.Count -gt 0) {
+                        $isSyntheticPlaceholder = $IgnoreMissingPaths -and (-not (Test-PathExists $rStr))
+                        if (-not $isSyntheticPlaceholder) {
+                            $isApproved = $false
+                            foreach ($ap in $approvedPatterns) {
+                                if ($rNorm -match $ap) { $isApproved = $true; break }
+                            }
+                        }
+                    }
+                    if ($isApproved) {
+                        $approvedIdCount++
+                    } else {
+                        $unapprovedRefs += $rStr
+                    }
+                }
+            }
+            foreach ($ur in $unapprovedRefs) {
+                Add-Block ("L0 身份参考白名单阻断（第${idx}段）：$ur 不在已验收身份卡白名单内（禁止使用裸卡/旧人卡/直视卡/未验收卡当身份源）；允许集合见 workbench.config.json characters.approved_identity_patterns")
+            }
+            foreach ($wrInfo in $wardrobeRefs) {
+                if ($approvedIdCount -eq 0 -or ($subjPicSlots -contains $wrInfo.idx1)) {
+                    Add-Block ("L0 身份参考白名单阻断（第${idx}段）：禁止将服装卡（$($wrInfo.path)）绑为角色身份槽（<Picture $($wrInfo.idx1)>）或脱离已验收角色卡单独喂入！")
+                } else {
+                    Add-Warn "服装卡并列参考提示（WARN，第${idx}段）：$($wrInfo.path) 与已验收角色卡并列出现（未绑角色身份槽），不阻断，但请确认不会反向覆盖本段服装描述"
+                }
+            }
+            foreach ($srInfo in $sceneRefs) {
+                if ($approvedIdCount -eq 0 -or ($subjPicSlots -contains $srInfo.idx1)) {
+                    Add-Block ("L0 身份参考白名单阻断（第${idx}段）：禁止将场景/首帧图（$($srInfo.path)）绑为角色身份源（<Picture $($srInfo.idx1)>）或脱离角色卡单独喂入；空镜请设 `"no_face`": true 或 shot_size=`"INSERT`"/`"WS`"")
+                }
+            }
+        }
         $isOffCamShot = ($sg.PSObject.Properties['angle'] -and ([string]$sg.angle -match 'profile|3q|ots|two-shot|side')) -or ($sg.PSObject.Properties['eyeline'] -and ([string]$sg.eyeline -match 'left-to-right|right-to-left'))
         if ($isOffCamShot -and $effSegRefs.Count -gt 0) {
             # 逐文件分类（统一命名规范：离镜侧颜含 side/profile/3q-left/3q-right；正脸含 front/tight-face/clothed-card/standard-card/livingroom-card/card-f*）
@@ -697,11 +757,12 @@ foreach ($sg in @($sb.segments)) {
                     }
                 }
                 if ($matchedIdx -eq 0) {
-                    # Fallback: match same character family (e.g. female-tight-face -> female-side-3q)
+                    # Fallback: match same character family (NEVER match wardrobe/nwd/fwd/scenes/macro/pose as identity!)
                     $gFam = if ($gPath -match 'female') { 'female' } elseif ($gPath -match 'male') { 'male' } else { '' }
                     if ($gFam) {
                         for ($si2 = 0; $si2 -lt $effSegRefs.Count; $si2++) {
                             $sPath = ([string]$effSegRefs[$si2]).Replace('\', '/').ToLowerInvariant()
+                            if ($sPath -match '(^|/)(wardrobe|anatomy-ref|scenes)/|(^|/)(nwd-|fwd-|scene-|macro-|pose-)') { continue }
                             if (($gFam -eq 'female' -and $sPath -match 'female') -or ($gFam -eq 'male' -and $sPath -match 'male' -and $sPath -notmatch 'female')) {
                                 $matchedIdx = $si2 + 1; break
                             }
@@ -711,8 +772,17 @@ foreach ($sg in @($sb.segments)) {
                 if ($matchedIdx -gt 0) { $globalToSegPic[$gi + 1] = $matchedIdx }
             }
         }
+        $segSsCheckId = if ($sg.PSObject.Properties['shot_size'] -and $sg.shot_size) { ([string]$sg.shot_size).ToUpperInvariant() } else { '' }
+        $segExplicitNoFace = ($sg.PSObject.Properties['no_face'] -and [bool]$sg.no_face) -or
+            ($segSsCheckId -in @('INSERT', 'INSERT_MACRO', 'WS', 'WIDE')) -or
+            ($speaker -eq 0 -and $coveredActorIds.Count -eq 0 -and $action -notmatch '<Subject\s+\d+>' -and (($shot + ' ' + $action) -match '(?i)\b(empty|scenery|courtyard|sky|no\s+faces?|faceless|headless)\b|空镜|无脸'))
+        # P0 #3: 禁止对带脸段使用 ref_images: [] 静默删空 <Picture> 标签
+        if ($hasSegRefOverride -and $effSegRefs.Count -eq 0 -and -not $segExplicitNoFace) {
+            Add-Block ("L0 身份标签禁止静默删除（第${idx}段）：本段设 ref_images: [] 但非显式无脸空镜（未设 no_face:true 且非 INSERT/WS）；清空参考卡会导致模型随机换脸，请补角色身份卡或明确标 `"no_face`": true")
+        }
         foreach ($s in $subjects) {
             $sDesc = [string]$s.desc
+            $hadOrigPicTag = ($sDesc -match '<Picture\s+\d+>')
             if ($hasSegRefOverride) {
                 $matchesPic = [regex]::Matches($sDesc, '<Picture\s+(\d+)>', 'IgnoreCase')
                 $seenMapped = New-Object System.Collections.Generic.HashSet[int]
@@ -733,6 +803,14 @@ foreach ($sg in @($sb.segments)) {
                 $sDesc = [regex]::Replace($sDesc, '\s*\b(?:in|from|matching|matches)\s*(?:(?:and|,|/)\s*)*(?=[,\.\)]|$)', '', 'IgnoreCase')
                 $sDesc = [regex]::Replace($sDesc, '\s*\(\s*\)', '')
                 $sDesc = ([regex]::Replace($sDesc, '\s{2,}', ' ') -replace '\s+,', ',').Trim()
+            }
+            # P0 #4: 出场角色必须有对应身份卡（避免男主/女主出场却零参考卡导致随机换脸；不写 <Picture> 标签不得成为免检通道）
+            if (-not $segExplicitNoFace -and $effSegRefs.Count -gt 0) {
+                $sidInt = [int]$s.id
+                $isActiveSubj = ($speaker -eq $sidInt) -or $coveredActorIds.ContainsKey($sidInt) -or ($action -match "<Subject\s+$sidInt>")
+                if ($isActiveSubj -and $sDesc -notmatch '<Picture\s+\d+>') {
+                    Add-Block ("L0 角色身份卡缺失阻断（第${idx}段）：<Subject $sidInt> 在本段出场但未匹配到任何有效身份参考卡（<Picture> 被剥离、未标注或 ref_images 缺少该角色卡）；请补齐对应角色卡，若本段不出脸请设 `"no_face`": true")
+                }
             }
             $null = $lines.Add("- <Subject $($s.id)>: $sDesc")
         }
@@ -989,9 +1067,6 @@ foreach ($rtKey in @(
 $json = $job | ConvertTo-Json -Depth 10
 if (-not (Test-Path -LiteralPath $OutDir)) { $null = New-Item -ItemType Directory -Path $OutDir -Force }
 $outPath = Join-Path $OutDir ("{0}.json" -f $jobName)
-if ((Test-Path -LiteralPath $outPath) -and -not $Force -and -not $DryRun) {
-    throw "目标已存在: $outPath（加 -Force 覆盖，或加 -Suffix 另存）"
-}
 
 # ---------------------------------------------------------------- P0/P1 最优配置对照检查 + 生效配置横幅
 $optIssues = New-Object System.Collections.ArrayList
@@ -1069,28 +1144,29 @@ foreach ($sg in $segments) {
     Write-Host ("{0,-4} {1,-6} {2,-6} {3,-10} {4}" -f $sg.id, $(if ($sg.cut) { '是' } else { '续写' }), $spk, (Get-CjkCount $ln), $shot)
 }
 Write-Host ''
+if ($script:Blocks.Count -gt 0) {
+    Write-Host "--- L0 硬拦截 $($script:Blocks.Count) 条 ---" -ForegroundColor Red
+    foreach ($b in $script:Blocks) { Write-Host "  [BLOCK] $b" -ForegroundColor Red }
+    Write-Host ''
+}
+if ($script:Warnings.Count -gt 0) {
+    Write-Host "--- 警告 $($script:Warnings.Count) 条 ---" -ForegroundColor Yellow
+    foreach ($w in $script:Warnings) { Write-Host "  ! $w" -ForegroundColor Yellow }
+    Write-Host ''
+}
 if ($optIssues.Count -gt 0) {
     Write-Host "================ ⚠ 非最优配置拦截 ($($optIssues.Count) 项偏离推荐基线) ================" -ForegroundColor Red
     foreach ($oi in $optIssues) { Write-Host "  [OPT] $oi" -ForegroundColor Yellow }
     Write-Host "  查看当前推荐配置：.\New-H3Job.ps1 -PrintOptimal" -ForegroundColor DarkCyan
     Write-Host "  如确需保留当前重配置（例如续跑旧片），请显式加 -AllowNonOptimal 确认放行。" -ForegroundColor Red
     Write-Host ''
-    if (-not $DryRun -and -not $AllowNonOptimal) {
-        throw "编译被 $($optIssues.Count) 项非最优配置阻断（避免静默覆盖推荐优化；确需强行使用请显式加 -AllowNonOptimal）"
-    }
 }
-if ($script:Blocks.Count -gt 0) {
-    Write-Host "--- L0 硬拦截 $($script:Blocks.Count) 条 ---" -ForegroundColor Red
-    foreach ($b in $script:Blocks) { Write-Host "  [BLOCK] $b" -ForegroundColor Red }
-    Write-Host ''
-    if (-not $DryRun -and -not $IgnoreLintErrors) {
-        throw "编译被 $($script:Blocks.Count) 条 L0 硬拦截阻断（请先修复，或显式传 -IgnoreLintErrors 放行）"
-    }
+
+if ($script:Blocks.Count -gt 0 -and -not $DryRun -and -not $IgnoreLintErrors) {
+    throw "编译被 $($script:Blocks.Count) 条 L0 硬拦截阻断（请先修复，或显式传 -IgnoreLintErrors 放行）"
 }
-if ($script:Warnings.Count -gt 0) {
-    Write-Host "--- 警告 $($script:Warnings.Count) 条 ---" -ForegroundColor Yellow
-    foreach ($w in $script:Warnings) { Write-Host "  ! $w" -ForegroundColor Yellow }
-    Write-Host ''
+if ($optIssues.Count -gt 0 -and -not $DryRun -and -not $AllowNonOptimal) {
+    throw "编译被 $($optIssues.Count) 项非最优配置阻断（避免静默覆盖推荐优化；确需强行使用请显式加 -AllowNonOptimal）"
 }
 
 if ($DryRun) {
@@ -1100,6 +1176,9 @@ if ($DryRun) {
     Write-Host "（未写文件。去掉 -DryRun 即产出: $outPath）" -ForegroundColor DarkGray
 }
 else {
+    if ((Test-Path -LiteralPath $outPath) -and -not $Force) {
+        throw "目标已存在: $outPath（加 -Force 覆盖，或加 -Suffix 另存）"
+    }
     [IO.File]::WriteAllText($outPath, $json, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "已写出: $outPath" -ForegroundColor Green
     Write-Host ''
