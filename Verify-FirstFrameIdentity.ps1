@@ -14,6 +14,8 @@ param(
     [string]$Storyboard = '',
     [string]$FemaleRefs = '',
     [string]$MaleRefs = '',
+    [string[]]$Char = @(),
+    [string]$ExpectedChars = '',
     [ValidateSet('auto', 'female', 'male', 'both')][string]$ExpectedRole = 'auto',
     [double]$MinFemaleSim = 0.62,
     [double]$MinMaleSim = 0.62,
@@ -49,10 +51,12 @@ if ($Storyboard) {
 }
 if ($FemaleRefs) { $pyArgs += @('--female-refs', $FemaleRefs) }
 if ($MaleRefs)   { $pyArgs += @('--male-refs', $MaleRefs) }
+foreach ($cSpec in @($Char)) { if ($cSpec) { $pyArgs += @('--char', $cSpec) } }
+if ($ExpectedChars)  { $pyArgs += @('--expected-chars', $ExpectedChars) }
 if ($SideProfile)    { $pyArgs += '--side-profile' }
 if ($AllowSmallFace) { $pyArgs += '--allow-small-face' }
 if ($OutMd)          { $pyArgs += @('--out-md', (Resolve-WorkbenchPath $OutMd $Root)) }
-if ($cfg.InsightFaceModelDir) { $pyArgs += @('--model-dir', $cfg.InsightFaceModelDir) }
+if ($cfg.InsightFaceDir) { $pyArgs += @('--model-dir', $cfg.InsightFaceDir) }
 
 $run = Invoke-PythonJson -PythonExe $cfg.PythonExe -ScriptPath $helper -Arguments $pyArgs
 if ($Json) {

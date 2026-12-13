@@ -586,6 +586,125 @@ Assert-Test 'EP04 P0 Identity Gates: blocks wardrobe/nwd refs, blocks silent emp
     }
 }
 
+# 12. Hardened v2 Security & Multi-Character Gates (D7 prompt, D8 no_face bool, D9 WS, D10 first_frame, path traversal, on_screen:partial, registry)
+Assert-Test 'Hardened v2 Gates: D7 prompt, D8 no_face bool, D9 WS, D10 first_frame, path traversal, on_screen:partial & registry' {
+    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) "h3_v2g_$([guid]::NewGuid().ToString('N').Substring(0,8))"
+    $null = New-Item -ItemType Directory -Path $tmpDir -Force
+    try {
+        # 12A: D7 prompt field MUST NOT bypass wardrobe/banned ref check
+        $sbD7 = Join-Path $tmpDir 'd7_prompt.json'
+        $oD7 = [ordered]@{
+            job_name = 'test-d7-prompt'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/wardrobe/nwd-01.png')
+            subjects = @([ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' })
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/scenes/s1.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                prompt = 'Raw prompt trying to bypass identity whitelist'
+            })
+        }
+        [IO.File]::WriteAllText($sbD7, ($oD7 | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $rD7 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbD7 -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rcD7 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        if ($rcD7 -eq 0 -or (Test-Path -LiteralPath (Join-Path $tmpDir 'test-d7-prompt.json'))) { throw "D7 prompt bypass failed to block (rc=$rcD7)" }
+
+        # 12B: D8 no_face string "false" MUST hard-block
+        $sbD8 = Join-Path $tmpDir 'd8_noface_str.json'
+        $oD8 = [ordered]@{
+            job_name = 'test-d8-str'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/female-side-3q-right.png')
+            subjects = @([ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' })
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/scenes/s1.png'; shot_size = 'MCU'; no_face = 'false'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                shot = 'warm room'; depth_layers = 'lamp, subject, wall'; action = '<Subject 1> turns'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbD8, ($oD8 | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $rD8 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbD8 -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rcD8 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        if ($rcD8 -eq 0 -or (($rD8 | Out-String) -notmatch '字段类型阻断')) { throw "D8 string no_face failed to block (rc=$rcD8)" }
+
+        # 12C: D9 shot_size WS MUST NOT exempt bad/empty refs
+        $sbD9 = Join-Path $tmpDir 'd9_ws.json'
+        $oD9 = [ordered]@{
+            job_name = 'test-d9-ws'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/wardrobe/nwd-01.png')
+            subjects = @([ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' })
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/scenes/s1.png'; shot_size = 'WS'; angle = 'two-shot'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                shot = 'wide room'; depth_layers = 'desk, subject, wall'; action = '<Subject 1> walks across room'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbD9, ($oD9 | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $rD9 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbD9 -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rcD9 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        if ($rcD9 -eq 0) { throw "D9 WS shot bypassed identity gate (rc=$rcD9)" }
+
+        # 12D: D10 first_frame wardrobe/anatomy & path traversal MUST hard-block
+        $sbD10 = Join-Path $tmpDir 'd10_trav.json'
+        $oD10 = [ordered]@{
+            job_name = 'test-d10-trav'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('../../../tmp/evil/vcard-fake.png')
+            subjects = @([ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' })
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/wardrobe/nwd-01.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                shot = 'warm room'; depth_layers = 'lamp, subject, wall'; action = '<Subject 1> turns'; speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbD10, ($oD10 | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $rD10 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbD10 -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        $rcD10 = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+        $tD10 = ($rD10 | Out-String)
+        if ($rcD10 -eq 0 -or ($tD10 -notmatch '路径越界阻断') -or ($tD10 -notmatch '首尾帧禁卡阻断')) { throw "D10 path traversal + banned first_frame failed to block: $tD10" }
+
+        # 12E: Slot-collision fix + on_screen:partial MUST PASS (2 refs: [female, wardrobe], Subject 2 hand-only partial)
+        $sbPart = Join-Path $tmpDir 'ok_partial_slot.json'
+        $oPart = [ordered]@{
+            job_name = 'test-ok-partial'; preset = '9x16-576x1024'; tone = 'neutral'; audio_mode = 'breeze_lipsync'
+            ref_images = @('assets/female-side-3q-right.png', 'assets/male-side-3q-left.png')
+            subjects = @(
+                [ordered]@{ id = 1; picture = 1; desc = 'The woman in <Picture 1>' },
+                [ordered]@{ id = 2; picture = 2; desc = 'The man in <Picture 2>' }
+            )
+            segments = @([ordered]@{
+                cut = $true; first_frame = 'assets/scenes/s1.png'; shot_size = 'MCU'; angle = 'side'; eyeline = 'left-to-right'; camera_move = 'locked-off'
+                ref_images = @('assets/female-side-3q-right.png', 'assets/wardrobe/nwd-01.png')
+                shot = 'warm study'; depth_layers = 'desk, subject, shelf'
+                actor_beats = @(
+                    [ordered]@{ subject = 1; body_action = 'she turns her head'; gaze = 'eyes on desk'; micro_expression = 'calm' },
+                    [ordered]@{ subject = 2; on_screen = 'partial'; body_action = 'his hand rests on desk edge' }
+                )
+                speaker = 0; line = ''
+            })
+        }
+        [IO.File]::WriteAllText($sbPart, ($oPart | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        $rPart = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'New-H3Job.ps1') -Storyboard $sbPart -OutDir $tmpDir -Force -IgnoreMissingPaths 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $tmpDir 'test-ok-partial.json'))) {
+            throw "Slot-collision + on_screen:partial valid case was falsely blocked: $($rPart | Out-String)"
+        }
+
+        # 12F: Config exposes non-empty ApprovedIdentityPatterns (no fail-open) & Python multi-char registry works
+        if ($cfg.ApprovedIdentityPatterns.Count -eq 0) { throw 'WorkbenchConfig ApprovedIdentityPatterns must not be empty (fail-open!)' }
+        $regPy = Join-Path $tmpDir 'test_reg.py'
+        $regCode = @"
+import sys
+sys.path.insert(0, r'$Root\scripts')
+import workbench_config as wc
+reg = wc.resolve_character_registry({'characters': {'registry': {'boss_chen': {'role': 'supporting', 'identity_refs': ['assets/characters/boss_chen/side.png'], 'profile_refs': ['assets/characters/boss_chen/prof.png']}}}})
+assert 'boss_chen' in reg and len(reg['boss_chen']['refs']) == 1 and len(reg['boss_chen']['profile_refs']) == 1
+print('MULTI_CHAR_REG_OK')
+"@
+        [IO.File]::WriteAllText($regPy, $regCode, [Text.UTF8Encoding]::new($false))
+        $rReg = & $cfg.PythonExe $regPy 2>&1
+        if ($LASTEXITCODE -ne 0 -or (($rReg | Out-String) -notmatch 'MULTI_CHAR_REG_OK')) { throw "Python multi-char registry failed: $($rReg | Out-String)" }
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 Write-Host ''
 $col = if ($failed -eq 0) { 'Green' } else { 'Red' }
 Write-Host ("=== Test Summary: {0} PASSED, {1} FAILED ===" -f $passed, $failed) -ForegroundColor $col

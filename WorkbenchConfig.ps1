@@ -146,10 +146,71 @@ function Get-WorkbenchConfig {
         if ($cv) { Resolve-WorkbenchPath $cv $root } else { Join-Path $env:TEMP 'ai-shortdrama-gpu.lock.json' }
     }
 
-    # Character refs (resolved to absolute paths when configured)
+    # Character refs & extensible multi-character registry (resolved to absolute paths when configured)
     $maleRefs = @(& $getVal $raw @('characters', 'male_refs') @() | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath $_ $root })
     $femaleRefs = @(& $getVal $raw @('characters', 'female_refs') @() | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath $_ $root })
-    $approvedIdPatterns = @(& $getVal $raw @('characters', 'approved_identity_patterns') @() | Where-Object { $_ } | ForEach-Object { [string]$_ })
+
+    $defaultApprovedPatterns = @(
+        '(?i)(^|/)assets/examples/(female_lead|male_lead)/(tight_face_9x16|front|3q_left|3q_right|side[-_](3q|profile)[-_](left|right))\.(png|jpg|jpeg|webp)$',
+        '(?i)(^|/)assets/characters/[a-z0-9_-]+/(identity|approved|cards|side|profile)/[a-z0-9_-]+\.(png|jpg|jpeg|webp)$',
+        '(?i)(^|/)assets/[a-z0-9_-]+/(vcard-[a-z0-9-]+|[a-z0-9_-]+-(side|profile)-(3q|profile|left|right)[a-z0-9_-]*)\.(png|jpg|jpeg|webp)$'
+    )
+    $defaultBannedPatterns = @(
+        '(?i)(^|/)wardrobe/',
+        '(?i)(^|/)anatomy-ref/'
+    )
+
+    $approvedSet = New-Object System.Collections.Generic.List[string]
+    $bannedSet   = New-Object System.Collections.Generic.List[string]
+    $addUnique = {
+        param([System.Collections.Generic.List[string]]$List, [object[]]$Items)
+        foreach ($it in @($Items)) {
+            $s = if ($null -ne $it) { [string]$it } else { '' }
+            if ($s -and -not $List.Contains($s)) { $List.Add($s) }
+        }
+    }
+
+    $cfgApproved = @(& $getVal $raw @('characters', 'approved_identity_patterns') @() | Where-Object { $_ })
+    $cfgBanned   = @(& $getVal $raw @('characters', 'banned_identity_patterns') @() | Where-Object { $_ })
+    & $addUnique $approvedSet $cfgApproved
+    & $addUnique $bannedSet   $cfgBanned
+
+    $characterRegistry = [ordered]@{}
+    $regRaw = & $getVal $raw @('characters', 'registry') $null
+    if ($null -ne $regRaw -and $regRaw.PSObject) {
+        foreach ($prop in $regRaw.PSObject.Properties) {
+            $cid = [string]$prop.Name
+            $ent = $prop.Value
+            if (-not $cid -or $null -eq $ent) { continue }
+            $role = if ($ent.PSObject.Properties['role'] -and $ent.role) { [string]$ent.role } else { $cid }
+            $dname = if ($ent.PSObject.Properties['display_name'] -and $ent.display_name) { [string]$ent.display_name } else { $cid }
+            $voice = if ($ent.PSObject.Properties['voice'] -and $ent.voice) { [string]$ent.voice } else { '' }
+            $famTokens = @(if ($ent.PSObject.Properties['family_tokens'] -and $ent.family_tokens) { @($ent.family_tokens | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @($cid, $role) })
+            $idRefs = @(if ($ent.PSObject.Properties['identity_refs'] -and $ent.identity_refs) { @($ent.identity_refs | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath ([string]$_) $root }) } else { @() })
+            $profRefs = @(if ($ent.PSObject.Properties['profile_refs'] -and $ent.profile_refs) { @($ent.profile_refs | Where-Object { $_ } | ForEach-Object { Resolve-WorkbenchPath ([string]$_) $root }) } else { @() })
+            $entApproved = @(if ($ent.PSObject.Properties['approved_identity_patterns'] -and $ent.approved_identity_patterns) { @($ent.approved_identity_patterns | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() })
+            $entBanned = @(if ($ent.PSObject.Properties['banned_patterns'] -and $ent.banned_patterns) { @($ent.banned_patterns | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() })
+            & $addUnique $approvedSet $entApproved
+            & $addUnique $bannedSet   $entBanned
+            $characterRegistry[$cid] = [pscustomobject]@{
+                Id                       = $cid
+                Role                     = $role
+                DisplayName              = $dname
+                Voice                    = $voice
+                FamilyTokens             = $famTokens
+                IdentityRefs             = $idRefs
+                ProfileRefs              = $profRefs
+                ApprovedIdentityPatterns = $entApproved
+                BannedPatterns           = $entBanned
+            }
+            if ($maleRefs.Count -eq 0 -and $role -eq 'male' -and $idRefs.Count -gt 0) { $maleRefs = $idRefs }
+            if ($femaleRefs.Count -eq 0 -and $role -eq 'female' -and $idRefs.Count -gt 0) { $femaleRefs = $idRefs }
+        }
+    }
+    if ($approvedSet.Count -eq 0) { & $addUnique $approvedSet $defaultApprovedPatterns }
+    if ($bannedSet.Count -eq 0)   { & $addUnique $bannedSet   $defaultBannedPatterns }
+    $approvedIdPatterns = @($approvedSet.ToArray())
+    $bannedIdPatterns   = @($bannedSet.ToArray())
 
     return [pscustomobject]@{
         Root                 = $root
@@ -203,9 +264,11 @@ function Get-WorkbenchConfig {
         RecommendedSteps      = [int](& $getVal $raw @('defaults', 'recommended_steps') 8)
         RecommendedImageRes   = [int](& $getVal $raw @('defaults', 'recommended_image_res') 1024)
         RecommendedRefPolicy  = [string](& $getVal $raw @('defaults', 'recommended_ref_policy') 'Keep <=2 refs per segment; use off-camera side refs for side/dialogue shots')
-        MaleRefs             = $maleRefs
-        FemaleRefs           = $femaleRefs
+        MaleRefs                 = $maleRefs
+        FemaleRefs               = $femaleRefs
         ApprovedIdentityPatterns = $approvedIdPatterns
+        BannedIdentityPatterns   = $bannedIdPatterns
+        CharacterRegistry        = $characterRegistry
         Geometry             = [pscustomobject]@{
             EyeDeltaMin      = [double](& $getVal $raw @('characters', 'couple_geometry', 'eye_delta_min') 0.15)
             EyeDeltaMax      = [double](& $getVal $raw @('characters', 'couple_geometry', 'eye_delta_max') 0.38)

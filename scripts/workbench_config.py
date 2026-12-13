@@ -202,18 +202,116 @@ def resolve_voices_dir(cli_val: Optional[str] = None) -> str:
     return resolve_repo_path(cv)
 
 
-def resolve_character_refs(role: str, cli_val: Optional[str] = None) -> str:
-    """Resolve semicolon-separated character reference paths for 'male' or 'female'."""
+def resolve_character_registry(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
+    """Return normalized multi-character registry (merges characters.registry with legacy female_refs/male_refs)."""
+    if cfg is None:
+        cfg = load_config()
+    chars = cfg.get('characters') if isinstance(cfg.get('characters'), dict) else {}
+    reg_raw = chars.get('registry') if isinstance(chars.get('registry'), dict) else {}
+
+    def _norm_paths(val) -> List[str]:
+        if isinstance(val, str):
+            val = [p.strip() for p in val.split(';') if p.strip()]
+        if not isinstance(val, list):
+            return []
+        out: List[str] = []
+        for p in val:
+            if p:
+                rp = resolve_repo_path(str(p))
+                if rp and rp not in out:
+                    out.append(rp)
+        return out
+
+    registry: Dict[str, Dict[str, Any]] = {}
+    for cid, ent in reg_raw.items():
+        if not isinstance(ent, dict):
+            continue
+        role = str(ent.get('role') or cid).strip()
+        refs = _norm_paths(ent.get('identity_refs') or ent.get('refs') or [])
+        profs = _norm_paths(ent.get('profile_refs') or [])
+        tokens = [str(t).strip() for t in (ent.get('family_tokens') or ent.get('aliases') or [cid, role]) if str(t).strip()]
+        registry[str(cid)] = {
+            'id': str(cid),
+            'role': role,
+            'display_name': str(ent.get('display_name') or cid),
+            'voice': str(ent.get('voice') or ''),
+            'aliases': tokens,
+            'refs': refs,
+            'profile_refs': profs,
+            'min_sim': float(ent.get('min_sim', 0.62)),
+            'side_profile_sim': float(ent.get('side_profile_sim', 0.42)),
+        }
+
+    # Merge legacy male_refs / female_refs if present (always keep legacy galleries intact)
+    for leg_role, leg_key, leg_prof_key in (
+        ('female', 'female_refs', 'female_profile_refs'),
+        ('male', 'male_refs', 'male_profile_refs'),
+    ):
+        leg_refs = _norm_paths(chars.get(leg_key) or [])
+        leg_profs = _norm_paths(chars.get(leg_prof_key) or [])
+        # Find matching entry by id or role
+        target_id = None
+        for cid, ent in registry.items():
+            if cid == leg_role or ent.get('role') == leg_role:
+                target_id = cid
+                break
+        if target_id is not None:
+            for rp in leg_refs:
+                if rp not in registry[target_id]['refs']:
+                    registry[target_id]['refs'].append(rp)
+            for pp in leg_profs:
+                if pp not in registry[target_id]['profile_refs']:
+                    registry[target_id]['profile_refs'].append(pp)
+        elif leg_refs or leg_profs:
+            registry[leg_role] = {
+                'id': leg_role,
+                'role': leg_role,
+                'display_name': leg_role,
+                'voice': '',
+                'aliases': [leg_role],
+                'refs': leg_refs,
+                'profile_refs': leg_profs,
+                'min_sim': 0.62,
+                'side_profile_sim': 0.42,
+            }
+    return registry
+
+
+def resolve_character_refs(role: str, cli_val: Optional[str] = None, include_profile: bool = False) -> str:
+    """Resolve semicolon-separated character reference paths for any registered character id/role ('female', 'male', or custom)."""
     if cli_val and str(cli_val).strip():
         parts = [resolve_repo_path(p) for p in str(cli_val).split(';') if p.strip()]
         return ';'.join(parts)
-    env_key = 'H3_MALE_REF' if role == 'male' else 'H3_FEMALE_REF'
-    ev = os.environ.get(env_key, '').strip()
-    if ev:
-        parts = [resolve_repo_path(p) for p in ev.split(';') if p.strip()]
-        return ';'.join(parts)
+    role_clean = (role or '').strip()
+    if role_clean == 'male':
+        env_keys = ['H3_MALE_REF', 'H3_CHAR_MALE_REF']
+    elif role_clean == 'female':
+        env_keys = ['H3_FEMALE_REF', 'H3_CHAR_FEMALE_REF']
+    else:
+        safe_env = ''.join(ch if ch.isalnum() else '_' for ch in role_clean.upper())
+        env_keys = [f'H3_CHAR_{safe_env}_REF']
+    for ek in env_keys:
+        ev = os.environ.get(ek, '').strip()
+        if ev:
+            parts = [resolve_repo_path(p) for p in ev.split(';') if p.strip()]
+            return ';'.join(parts)
     cfg = load_config()
-    cfg_key = 'male_refs' if role == 'male' else 'female_refs'
+    reg = resolve_character_registry(cfg)
+    role_low = role_clean.lower()
+    matched = reg.get(role_clean)
+    if matched is None:
+        for ent in reg.values():
+            if ent.get('role', '').lower() == role_low or role_low in [a.lower() for a in ent.get('aliases', [])]:
+                matched = ent
+                break
+    if matched is not None:
+        out = list(matched.get('refs') or [])
+        if include_profile:
+            for pp in (matched.get('profile_refs') or []):
+                if pp not in out:
+                    out.append(pp)
+        return ';'.join(out)
+    cfg_key = 'male_refs' if role_low == 'male' else ('female_refs' if role_low == 'female' else f'{role_low}_refs')
     vals = _cfg_get(cfg, 'characters', cfg_key, default=[])
     if isinstance(vals, str):
         vals = [p.strip() for p in vals.split(';') if p.strip()]

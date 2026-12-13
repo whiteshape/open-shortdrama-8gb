@@ -94,9 +94,12 @@ description: 工业级本地 AI 短剧/视频导演与全链路制作技能（v4
    - **难体位 / 侧视防视线漂移三步法（2026-12-10 实测，不设脆弱 2D CV 躯干门禁）**：遮挡严重的亲密/侧视体位（如大角度侧身/强遮挡贴近构图）若到中段扭头看镜头，根因通常是首帧躯干朝向偏镜头 + 喂了多张正/3/4 脸卡拉回视线。按三步根治：① 首帧先保几何轴线纯侧 90° 平行（前后人物躯干轴线保持平行、不正面转向镜头）；② 该段切掉正/3/4 脸卡引力，只喂 80° 纯侧颜卡或直接 `"ref_images": []`（100% 吃锁定的首帧）；③ 难动作先用 `480×832 × 73f`（~75s）快速探路，确认不漂再升高清。
 2. **克制微表情防变形**：对清冷/克制型主角**严禁写 `smile` / `wide grin` / `laughing` / `clear lip movement`**，统一写 `composed understated expression, relaxed cheeks, minimal jaw drop, subtle restrained lip articulation, no wide grin`。
 3. **双人站立像素级几何门禁**：8189 双人站立首帧**严禁只写模糊的 `slightly taller`**，必须明写视觉水平对齐（如女主眼线齐男主颧骨、头顶齐男主前额、双肩近乎平齐、紧凑短颈），出图后必须过 `Verify-CoupleGeometry.ps1`（`New-H3Job.ps1` 编译期自动复查），不通过严禁进 8190。
+4. **可扩展多角色注册表与编译期身份零绕过（2026-12-13）**：
+   - 新增第 3/4/N 个角色只需在 `workbench.config.json` 的 `characters.registry` 登记 `id`、`family_tokens`、`identity_refs`、`profile_refs`、`approved_identity_patterns` 与 `banned_patterns`，`New-H3Job.ps1` 逐段 `<Picture N>` 重映射与 `Verify-FirstFrameIdentity.ps1`（支持 `-Char id=path1;path2` / `-ExpectedChars`）自动生效，无需改代码。
+   - **L0 零绕过门禁**：手写 `prompt`、`no_face` 非布尔字符串、`WS` 全景、`first_frame` 塞坏卡、以及 `../` 路径穿越全部编译期阻断；局部入画（仅手/背影）在 `actor_beats[]` 显式标 `"on_screen": "partial"` 免脸卡，服装卡与已验收身份卡并列自动 WARN 不阻断；正式编译可加 `-VerifyFirstFrames` 一键联动 ArcFace + `<80px` + 5 点偏航真侧颜门禁，交付后用 `New-DeliveryManifest.ps1` 自动对账首帧与帧数。
 
 ### C. 表演调度、景深构图与超分选型
-1. **双人同框强制 `actor_beats`**：画面内每个角色必须分别写明 `body_action`（肢体节奏）、`gaze`（明确落点，互动戏明写 `NEVER staring at the camera`）与 `micro_expression`。
+1. **同框角色强制 `actor_beats`**：画面内每个角色必须分别写明 `body_action`（肢体节奏）、`gaze`（肯定式具体视线落点，如看向对方眉眼或桌面物体；仅手/背影标 `"on_screen": "partial"`）与 `micro_expression`。
 2. **三层电影景深 `depth_layers`**：前景微虚化 + 主体轮廓光与真实 35mm 肌肤毛孔（`NO AI beauty smoothing`）+ 层次化中远景，消灭素白墙与棚拍割裂感。
 3. **亲密交互与留白节奏**：抱起/落床起手帧须双人睁眼直视，闭眼依偎留在动态后半段；收官优先追加 5 秒纯空镜物象隐喻留白 + 1.2–1.5s 画音同步淡黑。
 4. **1080p 超分双档分流**：

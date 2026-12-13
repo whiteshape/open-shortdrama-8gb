@@ -64,7 +64,7 @@ for ($i = 1; $i -le $Shots; $i++) {
         camera_move  = 'locked-off'
         shot         = "TODO: describe setting and lighting for shot $i"
         depth_layers = 'soft foreground element, crisp sharp subject in mid-ground, natural airy background depth'
-        action       = "TODO: describe natural action for shot $i; eyes stay focused on scene partner or object, never staring at camera"
+        action       = "TODO: describe natural action for shot $i; eyes stay focused on scene partner or nearby prop"
         actor_beats  = @(
             [ordered]@{ subject = 1; gaze = 'looking toward subject 2'; micro_expression = 'natural subtle expression'; body_action = 'TODO' },
             [ordered]@{ subject = 2; gaze = 'looking toward subject 1'; micro_expression = 'composed understated expression'; body_action = 'TODO' }

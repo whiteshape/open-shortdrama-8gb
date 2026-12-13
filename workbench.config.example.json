@@ -60,6 +60,45 @@
   "characters": {
     "male_refs": [],
     "female_refs": [],
+    "approved_identity_patterns": [
+      "(?i)(^|/)assets/examples/(female_lead|male_lead)/(tight_face_9x16|front|3q_left|3q_right|side[-_](3q|profile)[-_](left|right))\\.(png|jpg|jpeg|webp)$",
+      "(?i)(^|/)assets/characters/[a-z0-9_-]+/(identity|approved|cards|side|profile)/[a-z0-9_-]+\\.(png|jpg|jpeg|webp)$",
+      "(?i)(^|/)assets/[a-z0-9_-]+/(vcard-[a-z0-9-]+|[a-z0-9_-]+-(side|profile)-(3q|profile|left|right)[a-z0-9_-]*)\\.(png|jpg|jpeg|webp)$"
+    ],
+    "banned_identity_patterns": [
+      "(?i)(^|/)wardrobe/",
+      "(?i)(^|/)anatomy-ref/"
+    ],
+    "registry": {
+      "female_lead": {
+        "role": "female",
+        "display_name": "Female Lead",
+        "voice": "female_cool",
+        "family_tokens": ["female_lead", "female", "heroine"],
+        "identity_refs": [],
+        "profile_refs": [],
+        "min_sim": 0.62,
+        "side_profile_sim": 0.42,
+        "approved_identity_patterns": [
+          "(?i)(^|/)assets/examples/female_lead/(tight_face_9x16|front|3q_left|3q_right|side[-_].+)\\.(png|jpg|jpeg|webp)$"
+        ],
+        "banned_patterns": []
+      },
+      "male_lead": {
+        "role": "male",
+        "display_name": "Male Lead",
+        "voice": "male_gentle_crisp",
+        "family_tokens": ["male_lead", "male", "hero"],
+        "identity_refs": [],
+        "profile_refs": [],
+        "min_sim": 0.62,
+        "side_profile_sim": 0.42,
+        "approved_identity_patterns": [
+          "(?i)(^|/)assets/examples/male_lead/(tight_face_9x16|front|3q_left|3q_right|side[-_].+)\\.(png|jpg|jpeg|webp)$"
+        ],
+        "banned_patterns": []
+      }
+    },
     "couple_geometry": {
       "eye_delta_min": 0.15,
       "eye_delta_max": 0.38,
