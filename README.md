@@ -1,35 +1,45 @@
 # Open-ShortDrama-8GB
 
+[English](README.md) | [简体中文](README_CN.md) | [Setup & Models Guide](docs/SETUP-AND-MODELS.md) | [Benchmarks & Playbook](docs/BENCHMARKS-AND-OPTIMIZATIONS.md)
+
 **An industrial-grade local AI short-drama & video production workbench (9:16 vertical & 16:9 horizontal) engineered for consumer 8 GB VRAM GPUs — battle-tested on an RTX 4060 Laptop 8 GB.**
 
-> **中文速览**：面向 **单卡 8 GB 消费级显卡（RTX 4060 8 GB 实测）** 的本地 AI 短剧 / 短片全链路工业化制作工作台（**竖屏 9:16 + 横屏 16:9 对称支持**）。集成了 8189 生图提速 **3.57×**（`270s → 75.7s`）、8190 视频提速 **2.2×**（`460–500s → 213.8s/段`）、`145k` 显存悬崖 L0 硬拦截、逐段隔离参考图与 `<Picture N>` 自动重映射、编译期前置门禁（`-ListGates`）、幂等断点续跑 `-Resume`、Breeze-TTS-2 `Q8_0` 四档情绪配音 + 原生波形对口型、`1080p` 光学超分与 7 项成片总检，附 **10/10 纯 CPU 零显存自动化测试**。完整优化细节与踩坑复盘见 [docs/BENCHMARKS-AND-OPTIMIZATIONS.md](docs/BENCHMARKS-AND-OPTIMIZATIONS.md)。
-
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![OS: Windows 10/11](https://img.shields.io/badge/OS-Windows%2010%2F11%20PowerShell-informational.svg)](docs/SETUP-AND-MODELS.md)
 [![VRAM: 8 GB](https://img.shields.io/badge/VRAM-8GB%20RTX%204060%20Verified-blue.svg)](#before-vs-after-optimization-benchmarks)
 [![Aspect: 9:16 & 16:9](https://img.shields.io/badge/Aspect-9%3A16%20%26%2016%3A9%20Symmetrical-teal.svg)](#8-gb-vram-presets--safe-frame-ceilings)
-[![Tests: 10/10 Zero-GPU](https://img.shields.io/badge/Tests-10%2F10%20Zero--GPU%20PASS-brightgreen.svg)](#3-minute-quickstart-windows-1011)
+[![Tests: 12/12 Zero-GPU](https://img.shields.io/badge/Tests-12%2F12%20Zero--GPU%20PASS-brightgreen.svg)](#3-minute-quickstart-windows-1011)
 
 ---
 
 ## Why This Exists
 
-Most open-source AI video demos assume 24–80 GB datacenter GPUs rendering single 5-second silent clips. Turning an **8 GB laptop/desktop GPU** into a **repeatable multi-shot short-drama studio** breaks down on seven hard engineering bottlenecks:
+Most open-source AI video repos stop at **"how to run a single 5-second silent clip without OOM."** Turning a consumer **8 GB laptop GPU** into a **repeatable multi-shot short-drama studio** fails on seven deeper production bottlenecks:
 
-1. **8 GB VRAM Token Cliff (`145,000` dense tokens)** — crossing it silently triggers Windows WDDM shared-memory thrashing (6 min → 54 min).
-2. **Slow Baseline Throughput** — default unoptimized pipelines take `~270 s` per keyframe and `460–500 s` per 5 s video clip.
-3. **Continuation Seam Jumps & Player Black-Screens** — multi-segment extensions suffer exposure/color shifts (`ΔY` / `ΔR-B`), while `CRF 0` (`High 4:4:4`) intermediates play as black screens in Windows/QuickTime.
-4. **Face Drift, Camera-Stare Contagion & Height/Neck Distortion** — feeding frontal cards into side shots forces characters to stare at the lens; vague prompts elongate necks and break standing couple height ratios; stale `-Resume` caches hide updated anchors/ref cards.
-5. **Lip-Sync & Voice Cutoffs** — aggressive silence trimming chops sentence endings; missing `guide_audio` silently disables waveform lip-sync; `Air` EQ and `rubberband` add hiss and phase echo.
-6. **1080p Flicker & Plastic Skin** — naive upscalers smear 35mm skin pores; FFmpeg `vidstab` introduces macroblocks and 10× jitter on moving AI shots.
-7. **Cross-AI Collaboration Chaos** — human producers, Scriptwriter AIs, and Director/Execution AIs lack machine-enforced contracts (`New-H3Job.ps1 -ListGates` / `-PrintOptimal`).
+1. **8 GB VRAM Token Cliff (`145,000` dense tokens)** — crossing it silently triggers Windows WDDM shared-memory thrashing (4 min → 54 min).
+2. **Slow Baseline Throughput** — default unoptimized pipelines take `~270 s` per keyframe and `460–500 s` per 5 s clip.
+3. **Continuation Seam Jumps & Black-Screen Intermediates** — multi-segment extensions suffer exposure/color shifts (`ΔY` / `ΔR-B`), while `CRF 0` (`High 4:4:4`) intermediates play as black screens in Windows/QuickTime.
+4. **Face Drift, Role Swaps, Camera-Stare Contagion & Bad Geometry** — feeding frontal cards into side shots forces characters to stare at the camera; unguarded references allow wrong-character or unapproved cards to slip into GPU renders; standing two-shots elongate necks or break height ratios.
+5. **Lip-Sync & Voice Cutoffs** — aggressive silence trimming chops sentence endings; `Air` EQ and `rubberband` add hiss and phase echo; missing `guide_audio` silently disables waveform lip-sync.
+6. **1080p Flicker & Plastic Skin** — naive upscalers and heavy `FaceDetailer` smear 35mm skin pores; FFmpeg `vidstab` introduces macroblocks and 10× jitter on moving AI shots.
+7. **Unverified Multi-Shot Assembly & Cross-AI Chaos** — human producers, Scriptwriter AIs, and Director/Execution AIs lack compile-time contracts (`New-H3Job.ps1 -ListGates`), idempotent `-Resume`, and delivery frame reconciliation (`New-DeliveryManifest.ps1`).
 
-**Open-ShortDrama-8GB** solves all seven in a clean, zero-hardcode, scriptable local workbench.
+**Open-ShortDrama-8GB** solves all seven in a modular, zero-hardcode, extensible multi-character local workbench.
+
+---
+
+## Local 8 GB Cost vs. Cloud Video APIs (1-Minute 1080p Short Drama)
+
+| Production Path | Ideal 1-Pass Cost (12 × 5 s) | Realistic Cost (3–4× Retakes) | Key Tradeoff |
+|---|---:|---:|---|
+| **Open-ShortDrama-8GB (Local RTX 4060 8 GB)** | ~0.25 kWh (**~\$0.03**) | ~0.6 kWh (**~\$0.07**, ~2–3 h GPU) | **Zero censorship**, zero watermarks, full control of anchors/weights/audio, idempotent `-Resume` |
+| **Cloud Video APIs (Hailuo / Kling / Runway)** | ~\$3.00–\$18.00 / min | **~\$12–\$60+ / min** (retakes billed per sec; excludes TTS & keyframe gen) | Platform moderation blocks, opaque face/lip-sync control |
 
 ---
 
 ## Before vs. After Optimization Benchmarks (RTX 4060 8 GB)
 
-All numbers below are measured directly on an **RTX 4060 Laptop 8 GB (8,188 MiB VRAM)**:
+All numbers below were measured directly on an **RTX 4060 Laptop 8 GB (`8,188 MiB` VRAM)**:
 
 | Stage | Before Optimization | After Optimization | Real Gain | Key Tuning |
 |---|---:|---:|---|---|
@@ -41,7 +51,7 @@ All numbers below are measured directly on an **RTX 4060 Laptop 8 GB (8,188 MiB 
 | **Desktop VRAM Headroom** | ~600–1,100 MiB occupied | **`+300 ~ 1,000 MiB` freed** | Prevents OOM/thrash | `Set-RenderMode.ps1 -On / -Off` cleanly pauses & restores background GPU apps |
 | **Intermediate Video Playback** | `CRF 0` (4:4:4 black screen, 26 MB) | **`CRF 12` (`High/yuv420p`, ~1.8 MB)** | **14× smaller** | Visually lossless (`ΔY ≤ 0.1`), 100% playable in every player |
 
-Full tuning details, math derivations, and **What NOT to Do** (rejected pitfalls like `QwenImage21Cache(cpu, int8)` and `vidstab`) are documented in [docs/BENCHMARKS-AND-OPTIMIZATIONS.md](docs/BENCHMARKS-AND-OPTIMIZATIONS.md).
+Full math derivations and **What NOT to Do** (rejected pitfalls like `QwenImage21Cache(cpu, int8)` and `vidstab`) are documented in [docs/BENCHMARKS-AND-OPTIMIZATIONS.md](docs/BENCHMARKS-AND-OPTIMIZATIONS.md).
 
 ---
 
@@ -67,47 +77,46 @@ $$\text{Tokens} = \frac{W}{16} \times \frac{H}{16} \times \left(\frac{L - 5}{17}
 [Human Producer / Scriptwriter AI]
         │  New-Storyboard.ps1 → JSON Storyboard (9:16 or 16:9, actor_beats, dialogue_cues)
         ▼
-[New-H3Job.ps1 (-PrintOptimal / -ListGates)]  ← 3–5 s CPU L0/L1 compiler gates:
-                                                • Aspect >8% & Token >145k hard blocks
-                                                • G1 anti-camera-stare contradiction block (POV-aware)
-                                                • R20 exact line == dialogue_cues[].text check
-                                                • Standing couple geometry & ArcFace gate
-                                                • Per-segment ref_images + <Picture N> remapping
-        │
+[New-H3Job.ps1 (-PrintOptimal / -ListGates / -VerifyFirstFrames)]
+        │  3–5 s CPU L0/L1 compiler gates (zero-bypass, fail-closed):
+        │  • Canonical real-path resolution + explicit characters.registry file allowlist
+        │  • Role-to-card family binding, X1/X2/X5 fail-closed checks, on_screen:partial|absent
+        │  • Aspect >8% & Token >145k hard blocks + G1 anti-camera-stare + R20 dialogue match
+        │  • Standing couple pixel geometry & CloseUpMode (-CloseUpMode) ArcFace gate
+        │  • Per-segment ref_images isolation + automatic <Picture N> remapping
         ▼
 [Render-RefImage.ps1 (Image :8189)]           ← Qwen-Image 2.1 (-Aspect 9:16/16:9, ~76 s/img)
-                                                Self-managed GPU lock (guaranteed release)
+                                                Self-managed atomic GPU lock + Verify-FirstFrameIdentity.ps1
         │
         ▼
-[Mix-DialogueAudio.ps1 -PrepGuidesDir]        ← Local Breeze-TTS-2 Q8_0 (4-tier emotion wiring:
-                                                calm / dialogue / climax_a / climax_b) → guide WAVs
+[Mix-DialogueAudio.ps1 -PrepGuidesDir]        ← Local Breeze-TTS-2 Q8_0 (4-tier emotion & config-driven
+                                                multi-voice timbre_lock) → natural-tail guide WAVs
         │
         ▼
 [Run-LongVideoPipeline.ps1 (Video :8190)]     ← MiniMax-H3 8B (w4a8_mixed + SageAttention2 + sol-attn):
                                                 • Per-segment isolated Ref2VA + auto-bound guide_audio
                                                 • cut:false 5-frame extension + last_frame bridge
-                                                • Strict idempotent -Resume (hashes prompt/first_frame/
-                                                  seg_ref_images/guide_audio) + 3-tier version check
+                                                • Strict idempotent -Resume (hashes prompt/frames/refs/audio)
                                                 • Float32 boundary-locked YCrCb seam stabilization
                                                 • 2xNomosUni 65/35 optical 1080p upscale (CRF 15)
-                                                • Default-on strict_qc gate (-StrictQC:$false opt-out)
+                                                • Default-on strict_qc gate + full seg*.meta.json provenance
         │
         ▼
-[Mix-DialogueAudio.ps1 -RunAudit -Tone]       ← Stream-copy (-c:v copy) broadcast mix (synthetic_room /
-                                                smart_bed) + automatic 7-gate Audit-Episode.ps1 scorecard
+[Mix-DialogueAudio.ps1 -RunAudit]             ← Stream-copy (-c:v copy) mix + 7-gate Audit-Episode.ps1
+  + [New-DeliveryManifest.ps1]                  + frame-level delivery reconciliation (delivery_sources)
 ```
 
 ---
 
 ## Key Engineering Highlights
 
-- **Pre-Production Compiler Gates (`New-H3Job.ps1 -ListGates`)**: Catches expensive errors in **3–5 s on CPU** before burning **400+ s on GPU** — including L0 aspect/token blocks, **G1** non-POV `to the lens / at the camera` contradiction blocking, **G1b** CFG=1 negated-phrase warning, **R20** exact `line` vs `dialogue_cues[].text` verification, standing couple pixel geometry blocking, **G4** `cut:false` angle-jump warning, **G5** consecutive no-face warning, **G6** split active-motion vs `micro-handheld` telemetry, and **G8** exact 24 fps duration estimation.
-- **Per-Segment Isolated `ref_images` + Automatic `<Picture N>` Remapping**: Specify `"ref_images": [...]` (or `"ref_images": []` for scenery) per segment to stop frontal cards from contaminating side shots; `New-H3Job.ps1` automatically remaps `<Picture N>` in `subject_definitions:` and removes unused character references.
-- **True Zero-Cut One-Take + `last_frame` Bridging**: Chains 5-frame continuation (`cut: false`) with `MiniMaxH3AddGuide(frame_idx = -1)` so dolly/pan moves land smoothly on a composed target frame, stabilized by **Float32 Boundary-Locked YCrCb Seam Stabilization** (`|ΔY| < 2.0`, `|ΔR-B| < 2.0`).
-- **Tier-1 Zero-Flicker Face Locking + Pixel Geometry Gate**: Tight 9:16 head-and-shoulders cards (~60% face width → ~4× identity attention tokens at 0 extra VRAM) paired with `Verify-CoupleGeometry.ps1` (standing eye-line ratio, adaptive YCrCb collar neck detector working on both dark & light shirts, head scale, and ONNX `buffalo_l` ArcFace).
-- **Breeze-TTS-2 `Q8_0` 4-Tier Emotion & Natural-Tail Lip-Sync Mixing**: `dialogue_cues[].tier` (`calm` / `dialogue` / `climax_a` / `climax_b`) drives real calibrated `cfg_scale`, `tempo`, and timbre-lock instructions; numpy tail preservation (`45 ms` onset + `240 ms` release tail + `95 ms` cosine fade) eliminates harsh cutoffs; supports `synthetic_room` (`-38 dB` indoor) and `smart_bed` (`-31 dB` outdoor cosine ducking) with automatic `guide-audios/` binding.
-- **Strict Idempotent `-Resume` & Three-Tier `version_consistency`**: Single unified `Test-SegReusable` guard checks `frames`, `prompt`, `res`, `unet`, `seed`, `steps`, `first_frame_sha256`, `last_frame_sha256`, `seg_ref_images_sha256`, and `guide_audio_sha256` across both `-SkipUpscale` and full runs.
-- **Drop-In AI Director Skill**: Includes `skills/ai-short-drama-director/SKILL.md` (v4.1, 9:16 & 16:9) with L0–L3 rule arbitration and P0/P1/P2 multi-agent review protocol.
+- **Extensible Multi-Character Registry (`characters.registry`)**: Add Character #3, #4, or #N in `workbench.config.json` with zero code changes. Compiler whitelists, per-segment `<Picture N>` remapping, role-to-card family binding, ONNX `Verify-FirstFrameIdentity.ps1` (`-Char id=path1;path2`), and `voices.json` multi-voice `timbre_lock` all scale automatically.
+- **Zero-Bypass Compile-Time Identity & Security Gates (`New-H3Job.ps1 -ListGates`)**: Resolves every asset path to its canonical real path under the repo root (blocking `../`, `//`, `./`, and path traversal), enforces an explicit registered file allowlist (blocking renamed fakes), binds each active subject to its matching character family, blocks raw `prompt` / non-bool `no_face` / `WS` / `first_frame` / `X1`–`X5` bypasses, and cleanly supports `on_screen: "partial"` for hand/back-only shots.
+- **Yaw-Guarded First-Frame Identity & Couple Geometry Gates**: `Verify-FirstFrameIdentity.ps1` runs CPU ONNX `buffalo_l` (`ArcFace >= 0.62`, `<80 px` unmeasurable block, 5-point landmark yaw guard so `-SideProfile` only relaxes on true side profiles, plus `chin_y > 65%` framing warning); `Verify-CoupleGeometry.ps1` checks standing height delta, adaptive YCrCb neck ratio (dark & light collars), and switches automatically to `-CloseUpMode` on `CU`/`ECU` two-shots.
+- **True Zero-Cut One-Take + `last_frame` Bridging**: Chains 5-frame continuation (`cut: false`) with `MiniMaxH3AddGuide(frame_idx = -1)` and **Float32 Boundary-Locked YCrCb Seam Stabilization** (`|ΔY| < 2.0`, `|ΔR-B| < 2.0`).
+- **Breeze-TTS-2 `Q8_0` 4-Tier Emotion & Natural-Tail Lip-Sync**: `dialogue_cues[].tier` (`calm` / `dialogue` / `climax_a` / `climax_b`) + `voices.json` per-voice `timbre_lock` / `tier_overrides` + numpy tail protection (`45 ms` onset + `240 ms` release tail + `95 ms` cosine fade) drive MiniMax-H3's native audio waveform lip-sync, followed by `-c:v copy` broadcast mixing (`synthetic_room` / `smart_bed`).
+- **Provenance & Delivery Reconciliation (`New-DeliveryManifest.ps1`)**: Every segment records real `first_frame_path`, `last_frame_path`, `seg_ref_images_paths`, `guide_audio_path`, and SHA-256 hashes; `New-DeliveryManifest.ps1` verifies `ffprobe` frames against `delivery_sources` and overlap math (`(rawSum - actualFrames) % 5 == 0`) to eliminate silent assembly drift.
+- **Drop-In AI Director Skill**: Ships `skills/ai-short-drama-director/SKILL.md` (v4.1, 9:16 & 16:9) with L0–L3 rule arbitration and P0/P1/P2 multi-agent review protocol.
 
 ---
 
@@ -126,20 +135,23 @@ $$\text{Tokens} = \frac{W}{16} \times \frac{H}{16} \times \left(\frac{L - 5}{17}
 
 ## 3-Minute Quickstart (Windows 10/11)
 
-### 1. Configure Local Paths
+> Need model download folders, ComfyUI custom node setup (`ComfyUI-ClipProj` only!), or multi-character registration? See **[docs/SETUP-AND-MODELS.md](docs/SETUP-AND-MODELS.md)**.
+
+### 1. Install Dependencies & Local Config
 ```powershell
+python -m pip install -r requirements.txt
 Copy-Item .\workbench.config.example.json .\workbench.config.json
-# Edit workbench.config.json: set paths.comfy_runtime, paths.python_exe, and models.*
+# Edit workbench.config.json: set paths.comfy_runtime, paths.python_exe, models.*, and characters.registry
 ```
 *(All paths also support `H3_*` environment variables. `workbench.config.json` is gitignored.)*
 
-### 2. Verify Environment & Run 10/10 Zero-GPU Test Suite
+### 2. Run Environment Doctor & 12/12 Zero-GPU Test Suite
 ```powershell
 powershell -NoProfile -File .\Check-Environment.ps1
 powershell -NoProfile -File .\Test-Workbench.ps1
 ```
 
-### 3. Inspect Recommended Defaults, Gates & Scaffold a New Storyboard
+### 3. Inspect Optimal Defaults, Gates & Scaffold a Storyboard
 ```powershell
 powershell -NoProfile -File .\New-H3Job.ps1 -PrintOptimal
 powershell -NoProfile -File .\New-H3Job.ps1 -ListGates
@@ -153,24 +165,26 @@ powershell -NoProfile -File .\New-H3Job.ps1 -Storyboard .\examples\storyboards\0
 # 0) Free desktop VRAM before heavy GPU runs (optional, restores cleanly with -Off)
 .\Set-RenderMode.ps1 -On
 
-# 1) Generate aspect-locked keyframes (~76 s/img @ 1024) & gate standing two-shots
+# 1) Generate aspect-locked keyframes (~76 s/img @ 1024) & verify identity/geometry
 .\Render-RefImage.ps1 -Spec .\specs\shot01.json -Aspect 9:16
+.\Verify-FirstFrameIdentity.ps1 -Image .\assets\scenes\shot01.png
 .\Verify-CoupleGeometry.ps1 -Image .\assets\scenes\shot01.png
 
 # 2) Pre-synthesize natural-tail Breeze-TTS-2 guide WAVs (auto-bound during compile/render)
 .\Mix-DialogueAudio.ps1 -Storyboard .\storyboards\ep01.json -PrepGuidesDir .\output\H3\jobs\ep01\guide-audios
 
-# 3) Compile storyboard with full L0/L1 & optimal-config gates (0 BLOCK required)
+# 3) Compile storyboard with full L0/L1 gates (add -VerifyFirstFrames for automatic ArcFace preflight)
 .\New-H3Job.ps1 -Storyboard .\storyboards\ep01.json -Force
 
 # 4) Render + YCrCb stabilize + 1080p optical upscale (idempotent -Resume + default strict_qc)
 .\Run-LongVideoPipeline.ps1 -JobConfig .\jobs\ep01.json -Resume
 
-# 5) Stream-copy broadcast dialogue mix + automatic 7-gate master audit
+# 5) Stream-copy broadcast dialogue mix + 7-gate audit + delivery manifest reconciliation
 .\Mix-DialogueAudio.ps1 -Video .\output\H3\jobs\ep01\ep01-final-1080p.mp4 `
   -Storyboard .\storyboards\ep01.json -Out .\output\H3\jobs\ep01\ep01-master-1080p.mp4 `
   -AmbientMode smart_bed -AmbientDb -31 -RunAudit -Tone neutral `
   -Report .\output\H3\jobs\ep01\pipeline-report.json
+.\New-DeliveryManifest.ps1 -DeliverVideo .\output\H3\jobs\ep01\ep01-master-1080p.mp4 -Storyboard .\storyboards\ep01.json
 
 # 6) Tier-2 intermediate cleanup & restore desktop apps
 .\Clean-JobIntermediates.ps1 -All -IncludeExtras -Apply
@@ -183,16 +197,21 @@ powershell -NoProfile -File .\New-H3Job.ps1 -Storyboard .\examples\storyboards\0
 
 ```text
 open-shortdrama-8gb/
-├── WorkbenchConfig.ps1                 # Single-source PowerShell config & UTF-8 JSON runner
+├── README.md / README_CN.md            # Bilingual documentation (English & 简体中文)
+├── requirements.txt                    # Exact CPU-safe Python dependencies (4 packages)
+├── WorkbenchConfig.ps1                 # Single-source config, multi-char registry & UTF-8 JSON runner
 ├── workbench.config.example.json       # Copy to workbench.config.json (gitignored)
+├── shared-models.example.yaml          # Optional ComfyUI shared-model-paths config
 ├── Check-Environment.ps1               # 1-command environment doctor
-├── Test-Workbench.ps1                  # 10/10 zero-GPU automated regression & unit test suite
+├── Test-Workbench.ps1                  # 12/12 zero-GPU automated regression & unit test suite
 ├── New-Storyboard.ps1                  # 9:16 & 16:9 storyboard scaffolder synced to optimal defaults
-├── New-H3Job.ps1                       # Multilingual compiler, L0/L1 gates, -PrintOptimal & -ListGates
+├── New-H3Job.ps1                       # Multilingual compiler, zero-bypass L0/L1 gates, -VerifyFirstFrames
 ├── Run-LongVideoPipeline.ps1           # End-to-end 8 GB render, FL2VA bridge, strict -Resume & 1080p
 ├── Mix-DialogueAudio.ps1               # Breeze-TTS-2 Q8_0 4-tier lip-sync, smart_bed & -RunAudit
 ├── Audit-Episode.ps1                   # 7-gate episode scorecard (A/V, sharpN, 6Hz, seams, SNR, ArcFace)
-├── Verify-CoupleGeometry.ps1           # Pixel-level standing height, adaptive YCrCb neck & identity gate
+├── New-DeliveryManifest.ps1            # Frame-level provenance & delivery_sources reconciliation
+├── Verify-FirstFrameIdentity.ps1       # Multi-character ONNX buffalo_l & yaw-guarded -SideProfile gate
+├── Verify-CoupleGeometry.ps1           # Standing height, adaptive YCrCb neck & -CloseUpMode gate
 ├── Measure-FaceSimilarity.ps1          # Standalone ONNX buffalo_l ArcFace evaluator
 ├── Verify-MultiAngleLock.ps1           # N×N cross-angle character consistency matrix
 ├── QC-Segment.ps1                      # Resolution-normalized segment quality inspector
@@ -202,10 +221,10 @@ open-shortdrama-8gb/
 ├── Clean-JobIntermediates.ps1          # Dry-run-first three-tier disk maintenance
 ├── Lock-Gpu.ps1                        # PID + heartbeat + token-verified atomic GPU lock
 ├── Start-ComfyH3.ps1                   # Config-driven ComfyUI video server launcher
-├── scripts/                            # Modular Python DSP, CV, ONNX, audit & FFmpeg helpers
+├── scripts/                            # 9 modular Python DSP, CV, ONNX, audit & FFmpeg helpers
 ├── skills/ai-short-drama-director/     # Drop-in AI Agent Director Skill (v4.1, 9:16 & 16:9)
 ├── examples/storyboards/               # 4 clean SFW ready-to-compile storyboard templates
-└── docs/                               # Benchmarks & optimization playbook, pacing & maintenance guides
+└── docs/                               # Setup & models guide, benchmarks, pacing & maintenance guides
 ```
 
 ## License

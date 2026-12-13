@@ -373,6 +373,9 @@ inst2, cfg2, tmp2, t2 = ad.resolve_cue_synthesis_params({'voice': 'female_cool',
 assert t2 == 'climax_a' and abs(cfg2 - 1.86) < 1e-6 and '[climax_a]' not in inst2 and '气声轻说' in inst2
 inst3, cfg3, tmp3, t3 = ad.resolve_cue_synthesis_params({'voice': 'male_gentle_crisp', 'tier': 'dialogue', 'instruction': ''}, vmeta)
 assert t3 == 'dialogue' and abs(cfg3 - 1.72) < 1e-6 and abs(tmp3 - 0.92) < 1e-6
+vmeta_boss = {'gender': 'male', 'timbre_lock': 'Grounded baritone boss.', 'default_instruction': 'calm boss', 'cfg_scale': 1.20, 'default_tempo': 0.90, 'tier_overrides': {'dialogue': {'cfg': 1.68, 'tempo': 0.94}}}
+inst4, cfg4, tmp4, t4 = ad.resolve_cue_synthesis_params({'voice': 'boss_chen', 'tier': 'dialogue', 'instruction': '沉稳'}, vmeta_boss)
+assert t4 == 'dialogue' and 'Grounded baritone boss.' in inst4 and '沉稳' in inst4 and abs(cfg4 - 1.68) < 1e-6 and abs(tmp4 - 0.94) < 1e-6
 print('TIER_WIRING_OK')
 "@
     try {

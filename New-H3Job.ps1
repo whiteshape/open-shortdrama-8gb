@@ -56,7 +56,7 @@ if ($ListGates) {
     @(
         '  - 缺 -Storyboard / 分镜文件不存在 / job_name 非 ^[A-Za-z0-9._-]+$'
         '  - 未知 preset / 未知 tone / length < 5'
-        '  - subjects 为空 / id 重复 / desc 空 / audio 或 picture 索引越界'
+        '  - subjects 为空 / id 重复 / desc 空 / audio 索引越界'
         '  - 缺 action 且缺 actor_beats（未手写整段 prompt 时）'
         '  - speaker > 0 但不存在于 subjects / 缺 line / h3_native 缺 audio 索引 / line 含引号或换行'
         '  - ref_images / ref_audios / first_frame / last_frame 文件缺失（可传 -IgnoreMissingPaths 降级占位）'
@@ -67,10 +67,15 @@ if ($ListGates) {
     @(
         '  - L0 画幅偏差 > 8%（first_frame / last_frame 与目标预设宽高比不符）'
         '  - L0 显存悬崖 > 145,000 tokens（672x1184<=141f | 576x1024/1024x576<=209f | 480x832/832x480<=260f）'
-        '  - L0 身份参考正向白名单与路径边界：所有参考图/首尾帧必须位于项目目录内（防路径穿越），且仅放行已验收/注册表角色身份卡（wardrobe/ 与已验收卡并列时 WARN，单喂或绑角色槽 BLOCK；first_frame 禁止直接塞裸卡/旧卡/服装卡/解剖图）'
+        '  - L0 身份参考正向白名单与路径边界：所有参考图/首尾帧必须位于项目目录内（防路径穿越），且仅放行已验收/注册表角色身份卡（wardrobe/ 与已验收卡并列时 WARN，单喂或绑角色槽 BLOCK；first_frame 禁止直接塞未登记卡/旧卡/服装卡/解剖图）'
         '  - L0 禁止绕过身份门禁：手写 prompt 字段同样强制执行全套身份/首帧/no_face 门禁；no_face 须为严格 JSON 布尔 true/false；WS/WIDE 不再自动免检'
         '  - L0 禁止静默删身份标签：带脸段写 ref_images: [] 且未声明 no_face:true（或非无角色 INSERT 空镜）直接阻断'
         '  - L0 角色身份卡成对校验：全露脸出场角色（未标 on_screen:"partial"|"absent"）未匹配到有效 <Picture> 卡时直接阻断'
+        '  - L0 角色身份槽位越界 X1：subjects[].picture 指向的槽位超出 ref_images 数量（顶层没给卡却声明了 <Picture N>）→ L0 阻断（原为硬 throw，现改为可列明细的 L0 BLOCK，仍 exit 1 不写 job）'
+        '  - L0 有角色必须有卡 X1：本段有角色出场（未标 partial/absent）却整段 0 张有效身份卡（顶层与段级 ref_images 都省略/空数组）→ 直接阻断，不再依赖"段级显式写 ref_images: []"才拦'
+        '  - L0 无脸自相矛盾 X2：no_face:true 却仍有角色 full 出场（含缺省 on_screen）/ 有台词 / 被 shot|action|prompt 点名 → 直接阻断；INSERT/INSERT_MACRO + 无台词 + refs 只有场景图的合法空镜豁免（降为 WARN）'
+        '  - L0 双人镜身份卡数量 X3：angle=two-shot 按实际全露脸角色数校验（>= max(2, full 角色数) 张族别一致的有效卡）；on_screen:"partial" 不再整体免除双人镜校验'
+        '  - L0 族别不可推导 X5：本段 >=2 个角色出场且某角色未写 char_id/voice、desc 无性别特征词时直接阻断（禁止用被校验的身份卡反推族别自洽通过；单角色段仍允许反推）'
         '  - L0 看镜头自相矛盾 G1：非 POV 段 shot/action/actor_beats/depth_layers 出现正向 to the lens / at the camera / into the camera / toward the camera（POV 放行须同时满足 eyeline=direct-camera 且声明镜头即对方眼睛）'
         '  - L0 台词一致性 R20：同段 line 与 dialogue_cues[].text 拼接结果逐字符不一致'
         '  - L0 站立双人几何门禁：angle=two-shot 或双人站立首帧（自动排除床/卧/坐/跪/拥抱/插入镜；可设 skip_geometry_check:true 跳过或 require_geometry_check:true 强制）调用 Verify-CoupleGeometry.ps1 未通过（仅正式编译执行）'
@@ -321,8 +326,9 @@ function Get-PathCharacterFamily([string]$canonRel) {
     return ''
 }
 
-function Get-SubjectCharacterFamily($sObj, [string[]]$canonGlobals) {
+function Get-SubjectCharacterFamily($sObj, [string[]]$canonGlobals, [int]$SubjectCount = 1, [string]$GateLabel = '') {
     # 优先级：char_id -> voice -> desc 文本特征 -> 兜底全局图族别（不因互换 picture 编号而被欺骗）
+    # 注意：最后一级（按 picture 反推被校验卡的族别）只在"本段只有 1 个角色出场"时才允许，见下方 X5 闸
     if ($sObj.PSObject.Properties['char_id'] -and $sObj.char_id) {
         $cidQ = ([string]$sObj.char_id).Trim()
         if ($cfg.PSObject.Properties['CharacterRegistry'] -and $cfg.CharacterRegistry.Contains($cidQ)) { return $cidQ }
@@ -354,6 +360,16 @@ function Get-SubjectCharacterFamily($sObj, [string[]]$canonGlobals) {
             }
             return 'male'
         }
+    }
+    # ---------------- X5 堵漏：族别禁止"用被校验的那张卡反推"自洽回落 ----------------
+    # 能走到这里说明 char_id / voice / desc 三条都推不出族别。单角色出场不存在错绑问题，沿用 picture 反推；
+    # 多角色出场还继续反推，"女绑男卡 / 互换 <Picture> 编号" 就永远自洽通过 → 必须补 char_id 或 voice。
+    if ($SubjectCount -ge 2) {
+        $sidFb = if ($sObj.PSObject.Properties['id']) { [int]$sObj.id } else { 0 }
+        $dFb = if ($sObj.PSObject.Properties['desc']) { [string]$sObj.desc } else { '' }
+        $dFbSnippet = if ($dFb.Length -gt 36) { $dFb.Substring(0, 36) + '…' } else { $dFb }
+        Add-Block ("L0 族别不可推导阻断（X5，$GateLabel）：<Subject $sidFb> 未写 char_id、未写（或写了不匹配的）voice，desc 里也没有可判定性别的特征词（woman/man/female/male/girl/boy/女主/男主），而本段有 $SubjectCount 个角色出场 —— 禁止用本段被校验的身份卡反推族别（否则换卡、互换 <Picture> 编号都能自洽通过）；请给该角色补 char_id（如 female_lead / male_lead）或 voice（如 female_cool / male_gentle_crisp）。desc 片段：'$dFbSnippet'")
+        return ''
     }
     if ($sObj.PSObject.Properties['picture'] -and [int]$sObj.picture -gt 0 -and [int]$sObj.picture -le $canonGlobals.Count) {
         $gp = $canonGlobals[[int]$sObj.picture - 1]
@@ -472,7 +488,9 @@ foreach ($s in $subjects) {
     }
     if ($s.PSObject.Properties['picture']) {
         $pIdx = [int]$s.picture
-        if ($pIdx -gt $refImages.Count) { throw "subjects[$sid].picture = $pIdx 超出 ref_images 数量 ($($refImages.Count))" }
+        if ($pIdx -gt $refImages.Count) {
+            Add-Block ("L0 角色身份槽位越界阻断（X1，全局）：subjects[$sid].picture = $pIdx 超出 ref_images 数量 ($($refImages.Count))；角色声明了第 $pIdx 个身份槽，但整片根本没有对应参考卡（顶层 ref_images 缺省或为空）—— 这就是「有角色没卡」。请补 ref_images，或删掉该 picture 绑定，或把该段改成 no_face 空镜")
+        }
     }
 }
 
@@ -670,6 +688,56 @@ foreach ($sg in @($sb.segments)) {
     $segExplicitNoFace = $explicitNoFaceBool -or $isPureInsertNoFace -or $isEmptySceneryNoRefs
     $isMacroNoFaceSeg = $explicitNoFaceBool -and ($segSsPreUp -eq 'INSERT_MACRO')
 
+    # ============ [预闸 X1 / X2：与段内 ref_images 数量无关的 fail-closed 判据，优先级高于所有既有身份闸] ============
+    # 本段"实际露脸出场"的 subject：未被标 on_screen partial/absent，且（有 full beat / 是说话人 / 被 shot|action|prompt 点名）。
+    # 完全没有 actor_beats 时无法证明角色不在画内 —— 按 fail-closed 计为出镜（X1「省略 ref_images」的典型形态正是如此）。
+    $segOnFaceSubjIds = New-Object System.Collections.ArrayList
+    foreach ($sX1 in $subjects) {
+        $sidX1 = [int]$sX1.id
+        if ($nonFaceActorIds.ContainsKey($sidX1)) { continue }
+        $isOnFaceX1 = $false
+        if ($coveredActorIds.Count -eq 0) { $isOnFaceX1 = $true }
+        elseif ($fullFaceActorIds.ContainsKey($sidX1)) { $isOnFaceX1 = $true }
+        elseif ($segSpeakerPre -eq $sidX1) { $isOnFaceX1 = $true }
+        elseif (($rawShotTxt -match "<Subject\s+$sidX1>") -or ($rawActionTxt -match "<Subject\s+$sidX1>") -or ($rawPromptTxt -match "<Subject\s+$sidX1>")) { $isOnFaceX1 = $true }
+        if ($isOnFaceX1) { $null = $segOnFaceSubjIds.Add($sidX1) }
+    }
+    $segOnFaceSubjTxt = (@($segOnFaceSubjIds) | ForEach-Object { "<Subject $_>" }) -join '、'
+    $segUsableRefCount = @($canonSegRefs | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
+
+    # X1（fail-open）：有角色出场就必须有身份卡 —— 不再依赖"段级显式写 ref_images: []"才拦
+    if ($segOnFaceSubjIds.Count -gt 0 -and -not $segExplicitNoFace -and $segUsableRefCount -eq 0) {
+        Add-Block ("L0 角色身份卡缺失阻断（X1，第${idx}段）：本段有角色出场（$segOnFaceSubjTxt）但整段没有任何可用身份参考卡——顶层 ref_images 与段级 ref_images 都没写、是空数组，或写进来的卡全被路径边界/白名单闸判为不可用（当前有效卡 0 张）；模型没有身份锚点只能随机换脸。请补对应角色的已登记身份卡（写进 ref_images，并让 subject.picture / desc 里的 <Picture N> 指向它）；若本段确实无人出镜，请改成真正的空镜：shot_size=`"INSERT`" 或 `"INSERT_MACRO`" + `"no_face`": true + 只给场景图")
+    }
+
+    # X2（fail-open）：no_face:true 与"角色实际在画面中"矛盾 —— 堵掉拿 no_face 当免检牌
+    if ($explicitNoFaceBool) {
+        $nfFullConflicts = New-Object System.Collections.ArrayList
+        $nfHardConflicts = New-Object System.Collections.ArrayList
+        $nfHasDialogue = (($segSpeakerPre -gt 0) -and (-not [string]::IsNullOrWhiteSpace($segLinePre))) -or ($cueSpeakerIds.Count -gt 0)
+        foreach ($sX2 in $subjects) {
+            $sidX2 = [int]$sX2.id
+            if ($nonFaceActorIds.ContainsKey($sidX2)) { continue }   # 已声明 partial/absent：画外音、只出手/背影，合法
+            if ($fullFaceActorIds.ContainsKey($sidX2)) { $null = $nfFullConflicts.Add("<Subject $sidX2> 在 actor_beats 里是 full（或没写 on_screen 按 full 计）") }
+            if ($segSpeakerPre -eq $sidX2 -and -not [string]::IsNullOrWhiteSpace($segLinePre)) { $null = $nfHardConflicts.Add("<Subject $sidX2> 有台词（speaker=$sidX2）") }
+            if (($rawShotTxt -match "<Subject\s+$sidX2>") -or ($rawActionTxt -match "<Subject\s+$sidX2>") -or ($rawPromptTxt -match "<Subject\s+$sidX2>")) { $null = $nfHardConflicts.Add("shot/action/prompt 正文点名 <Subject $sidX2>") }
+        }
+        if (($nfFullConflicts.Count + $nfHardConflicts.Count) -gt 0) {
+            $nfTxt = ((@($nfFullConflicts) + @($nfHardConflicts)) | Where-Object { $_ }) -join '；'
+            # 合法空镜豁免：INSERT/INSERT_MACRO + 无台词 + 正文不点名 + refs 里没有任何角色身份卡（纯场景图）
+            $segRefIdCardCount = 0
+            foreach ($ccX2 in $canonSegRefs) {
+                if ((-not [string]::IsNullOrWhiteSpace([string]$ccX2)) -and (Get-PathCharacterFamily ([string]$ccX2))) { $segRefIdCardCount++ }
+            }
+            $emptyMirrorExempt = ($segSsPreUp -in @('INSERT', 'INSERT_MACRO')) -and (-not $nfHasDialogue) -and ($nfHardConflicts.Count -eq 0) -and ($segRefIdCardCount -eq 0)
+            if ($emptyMirrorExempt) {
+                Add-Warn "第${idx}段声明 no_face:true，但 actor_beats 里仍写了 full 角色调度（$nfTxt）；本段是 INSERT/INSERT_MACRO 空镜、无台词、refs 只有场景图，按合法空镜放行——若不是空镜请把这些 beat 改标 on_screen:`"partial`" 或删掉 `"no_face`""
+            } else {
+                Add-Block ("L0 无脸自相矛盾阻断（X2，第${idx}段）：声明 `"no_face`": true，但该角色实际在画面中 —— $nfTxt。no_face 不是免检牌：真的露脸就删掉 no_face 并补身份卡；只出手/背影请把该 subject 的 actor_beats[].on_screen 标 `"partial`"；纯画外音请标 `"absent`"")
+            }
+        }
+    }
+
     # 首帧 / 尾帧规范化真实路径、存在性、画幅 + D10 禁卡/来源白名单门禁
     $ff = ''
     $ffCanon = $null
@@ -819,7 +887,7 @@ foreach ($sg in @($sb.segments)) {
                 }
             }
             foreach ($ur in $unapprovedRefs) {
-                Add-Block ("L0 身份参考白名单阻断（第${idx}段）：真实路径 $ur 未在 characters.registry 显式登记为已验收直投身份卡（禁止裸卡/旧人卡/直视母锚/未登记改名卡）；登记清单见 workbench.config.json characters.registry")
+                Add-Block ("L0 身份参考白名单阻断（第${idx}段）：真实路径 $ur 未在 characters.registry 显式登记为已验收直投身份卡（禁止未登记卡/旧人卡/直视母锚/未登记改名卡）；登记清单见 workbench.config.json characters.registry")
             }
             foreach ($wrInfo in $wardrobeRefs) {
                 if ($approvedIdCount -eq 0 -or $segMappedSubjSlots.Contains([int]$wrInfo.idx1)) {
@@ -833,9 +901,14 @@ foreach ($sg in @($sb.segments)) {
                     Add-Block ("L0 身份参考白名单阻断（第${idx}段）：禁止将场景/首帧图（$($srInfo.path)）绑为角色身份源（<Picture $($srInfo.idx1)>）或脱离角色卡单独喂入；空镜请设 `"no_face`": true 或 shot_size=`"INSERT`"")
                 }
             }
-            # Step 4: 双人镜 two-shot 必须具备 >= 2 个不同角色的已登记身份卡（防止删掉一方 beat 或单卡冒充双人镜）
-            if ($segAngPreLow -eq 'two-shot' -and $partialActorIds.Count -eq 0 -and $distinctIdFamilies.Count -lt 2) {
-                Add-Block ("L0 双人镜身份卡数量不足阻断（第${idx}段）：angle='two-shot' 至少需要 2 个不同角色的已登记身份卡（当前仅 $($distinctIdFamilies.Count) 个）；禁止单卡冒充双人镜或删掉另一方 beat 绕过锁脸")
+            # Step 4 / X3: 双人镜 two-shot 数量校验按「实际出场的全露脸角色数」算，on_screen:"partial" 不再整体免除
+            # （旧写法 `$partialActorIds.Count -eq 0` 会让"标一个 partial"把整段校验免掉；two-shot 本身就是双人同框，两张脸都在画面里）
+            if ($segAngPreLow -eq 'two-shot') {
+                $twoShotNeedCards = [Math]::Max(2, [int]$segOnFaceSubjIds.Count)
+                if ($distinctIdFamilies.Count -lt $twoShotNeedCards) {
+                    $tsFullTxt = if ($segOnFaceSubjIds.Count -gt 0) { (@($segOnFaceSubjIds) | ForEach-Object { "<Subject $_>" }) -join '、' } else { '（本段无全露脸角色）' }
+                    Add-Block ("L0 双人镜身份卡数量不足阻断（X3，第${idx}段）：angle='two-shot' 是双人同框，至少需要 $twoShotNeedCards 个不同角色的已登记身份卡（按实际出场角色数校验：本段全露脸角色 $tsFullTxt，当前有效卡 $($distinctIdFamilies.Count) 个）；on_screen:`"partial`" 不再整体免除双人镜校验——它只能说明该角色本段不是主体取景，说明不了「两人同框时他的脸也在画面里」；请补齐另一方角色卡，或把本段改成单人景别（CU/MS/OTS/3q-l/3q-r）并把另一方标 `"partial`"")
+                }
             }
         }
     }
@@ -863,7 +936,7 @@ foreach ($sg in @($sb.segments)) {
                     if ($segSlotP -le 0) {
                         Add-Block ("L0 角色身份卡缺失阻断（第${idx}段 prompt 模式）：<Subject $sidP> 在本段出场但未匹配到有效身份参考卡；请补齐对应角色卡，若本段仅手/背影请标 on_screen:`"partial`"，不出脸请设 `"no_face`": true")
                     } else {
-                        $subjFamP = Get-SubjectCharacterFamily $sChkP $canonGlobalRefs
+                        $subjFamP = Get-SubjectCharacterFamily $sChkP $canonGlobalRefs ([int]$segOnFaceSubjIds.Count) "第${idx}段 prompt 模式"
                         $cPathP = [string]$canonSegRefs[$segSlotP - 1]
                         $cFamP = Get-PathCharacterFamily $cPathP
                         $isPhP = $IgnoreMissingPaths -and (-not (Test-PathExists $cPathP))
@@ -1168,7 +1241,7 @@ foreach ($sg in @($sb.segments)) {
                     if ($remappedPics.Count -eq 0) {
                         Add-Block ("L0 角色身份卡缺失阻断（第${idx}段）：<Subject $sidInt> 在本段出场但未匹配到任何有效身份参考卡（<Picture> 被剥离、未标注或 ref_images 缺少该角色卡）；请补齐对应角色卡，仅手/背影请标 on_screen:`"partial`"，全段不出脸请设 `"no_face`": true")
                     } else {
-                        $subjFamS = Get-SubjectCharacterFamily $s $canonGlobalRefs
+                        $subjFamS = Get-SubjectCharacterFamily $s $canonGlobalRefs ([int]$segOnFaceSubjIds.Count) "第${idx}段"
                         $boundIndices = New-Object System.Collections.Generic.HashSet[int]
                         foreach ($rpIdx in $remappedPics) { if ($rpIdx -ge 1 -and $rpIdx -le $canonSegRefs.Count) { $null = $boundIndices.Add($rpIdx) } }
                         $gPrim = if ($s.PSObject.Properties['picture'] -and [int]$s.picture -gt 0) { [int]$s.picture } else { 0 }

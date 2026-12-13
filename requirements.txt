@@ -1,0 +1,11 @@
+# Open-ShortDrama-8GB — Workbench Python Dependencies (CPU-safe, required by Check-Environment.ps1)
+# Install into your Python 3.10+ venv OR into ComfyUI's python_embeded:
+#   python -m pip install -r requirements.txt
+
+numpy>=1.24.0             # DSP natural-tail audio mixing, Float32 YCrCb seam stats, metrics (all 9 scripts)
+opencv-python>=4.8.0      # Frame QC, sharpness/6Hz jitter, adaptive YCrCb neck/collar & face warp (7 scripts)
+Pillow>=10.0.0            # Required by Render-RefImage.ps1 (-Aspect auto-crop) & Check-Environment.ps1
+onnxruntime>=1.16.0       # InsightFace buffalo_l SCRFD + ArcFace 512-d identity gate (or swap for onnxruntime-gpu)
+
+# Optional GPU acceleration (install inside ComfyUI's CUDA PyTorch Python env, NOT required for CPU tests):
+# sageattention           # Required only when hardware.use_sage_attention = true (--use-sage-attention)

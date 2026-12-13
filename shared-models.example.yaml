@@ -5,3 +5,8 @@ shared_models:
   diffusion_models: diffusion_models
   vae: vae
   loras: loras
+  # Optional: uncomment if you also share these folders from another ComfyUI root
+  # clip_projections: clip_projections
+  # upscale_models: upscale_models
+  # frame_interpolation: frame_interpolation
+  # model_patches: model_patches

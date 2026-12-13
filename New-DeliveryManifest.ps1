@@ -6,9 +6,9 @@
 
 .EXAMPLE
   powershell -NoProfile -File .\New-DeliveryManifest.ps1 `
-    -DeliverVideo .\output\H3\deliver\EP04-A-final-1080p.mp4 `
-    -Sources "output\H3\jobs\ep04-A:1..6;output\H3\jobs\ep04-A-append:1..2" `
-    -Storyboard .\storyboards\ep04-after-class-v4-A.json `
+    -DeliverVideo .\output\H3\deliver\ep01-final-1080p.mp4 `
+    -Sources "output\H3\jobs\ep01:1..6;output\H3\jobs\ep01-append:1..2" `
+    -Storyboard .\storyboards\ep01fter-class-v4-A.json `
     -Out .\output\H3\deliver\DELIVERY-MANIFEST-A.md
 #>
 param(
@@ -38,6 +38,33 @@ if ($vProbe.ExitCode -ne 0 -or $null -eq $vProbe.Data) { throw "ffprobe 探测�
 $actualFrames = [int]$vProbe.Data.frames
 $actualDur    = [double]$vProbe.Data.video_duration_s
 $actualRes    = "$($vProbe.Data.width)x$($vProbe.Data.height)"
+
+# 分镜先读：分镜里若有 delivery_sources 声明，就用它决定「这部片到底用了哪些源段」。
+# 目录名自动推断会把 jobs 目录里遗留的旧渲染也当成源段（例如被重渲替换掉的 seg07.mp4），
+# 那种情况下 rawSum 会虚高，账目对不上真实入片帧数，所以声明优先、自动推断兜底。
+$sbObj = $null; $srcDeclared = $false; $srcOrigin = '目录名自动推断（output\H3\jobs）'
+if ($Storyboard) {
+    $sbPath0 = Resolve-WorkbenchPath $Storyboard $Root
+    if (-not (Test-Path -LiteralPath $sbPath0)) { throw "分镜文件不存在: $sbPath0" }
+    $sbObj = Get-Content -LiteralPath $sbPath0 -Raw -Encoding utf8 | ConvertFrom-Json
+    if ($sbObj.PSObject.Properties['delivery_sources']) {
+        $decl = @($sbObj.delivery_sources)
+        if ($decl.Count -gt 0) {
+            $declParts = @()
+            foreach ($ds in $decl) {
+                $dsJob = [string]$ds.job
+                $dsSeg = if ($ds.PSObject.Properties['segs'] -and $ds.segs) { [string]$ds.segs } else { '' }
+                $dsDir = if ($ds.PSObject.Properties['dir'] -and $ds.dir) { [string]$ds.dir } else { "output\H3\jobs\$dsJob" }
+                $declParts += $(if ($dsSeg) { "${dsDir}:$dsSeg" } else { $dsDir })
+            }
+            if ([string]::IsNullOrWhiteSpace($Sources)) {
+                $Sources = ($declParts -join ';')
+                $srcDeclared = $true
+                $srcOrigin = '分镜 delivery_sources 声明'
+            }
+        }
+    }
+}
 
 # Parse Sources: "jobDir1:1..6;jobDir2:1,2" or auto-discover matching jobs under output\H3\jobs when -Sources omitted
 $rows = @()
@@ -174,24 +201,34 @@ $sbSegs = $null
 $sbDriftNote = '未提供分镜对账'
 if ($Storyboard) {
     $sbAbs = Resolve-WorkbenchPath $Storyboard $Root
-    if (-not (Test-Path -LiteralPath $sbAbs)) { throw "分镜文件不存在: $sbAbs" }
-    $sb = Get-Content -LiteralPath $sbAbs -Raw -Encoding utf8 | ConvertFrom-Json
+    $sb = $sbObj
+    if ($null -eq $sb) {
+        if (-not (Test-Path -LiteralPath $sbAbs)) { throw "分镜文件不存在: $sbAbs" }
+        $sb = Get-Content -LiteralPath $sbAbs -Raw -Encoding utf8 | ConvertFrom-Json
+    }
     $defLen = if ($sb.PSObject.Properties['length'] -and [int]$sb.length -gt 0) { [int]$sb.length } else { 124 }
-    $sbF = 0; $sbIdx = 0
+    $sbF = 0; $sbIdx = 0; $sbNonCut = 0
     foreach ($sg in @($sb.segments)) {
         $sbIdx++
         $l = if ($sg.PSObject.Properties['length'] -and [int]$sg.length -gt 0) { [int]$sg.length } else { $defLen }
         $isCut = ($sbIdx -eq 1) -or ($sg.PSObject.Properties['cut'] -and [bool]$sg.cut)
-        if (-not $isCut) { $sbF -= $OverlapFrames }
+        if (-not $isCut) { $sbF -= $OverlapFrames; $sbNonCut++ }
         $sbF += $l
     }
     $sbFrames = $sbF
     $sbSegs = $sbIdx
     $deltaSb = $actualFrames - $sbFrames
-    $sbDriftNote = if ($deltaSb -eq 0 -and $rows.Count -eq $sbSegs) {
-        "MATCH（分镜 $sbSegs 段 / $sbFrames 帧 == 实片 $actualFrames 帧）"
+    # 源段清单自审：源段原始帧数 − 实片帧数 必须正好等于 N 次续写重叠（N × OverlapFrames）。
+    # 不是整数倍 = 清单里混进了没有入片的渲染，或漏了源段，这时一律不许报 MATCH。
+    $rawGap = $sumRawFrames - $actualFrames
+    $overlapOk = ($OverlapFrames -gt 0) -and ($rawGap -ge 0) -and (($rawGap % $OverlapFrames) -eq 0)
+    $impliedOverlaps = if ($overlapOk) { [int]($rawGap / $OverlapFrames) } else { -1 }
+    if ($deltaSb -eq 0 -and $rows.Count -eq $sbSegs -and $overlapOk) {
+        $sbDriftNote = "MATCH（分镜 $sbSegs 段 / $sbFrames 帧 == 实片 $actualFrames 帧｜源段 $($rows.Count) 段原始 $sumRawFrames 帧 − 续写重叠 $impliedOverlaps×$OverlapFrames = $actualFrames 帧｜来源：$srcOrigin）"
+        if ($impliedOverlaps -ne $sbNonCut) { $sbDriftNote += "｜提示：分镜标了 $sbNonCut 段续写，实片只体现 $impliedOverlaps 次重叠" }
     } else {
-        "DRIFT ⚠（分镜 $sbSegs 段 / $sbFrames 帧 vs 实片 $($rows.Count) 源段 / $actualFrames 帧，帧差 $deltaSb）"
+        $extra = if (-not $overlapOk) { "；源段清单与实际不符：原始 $sumRawFrames 帧 − 实片 $actualFrames 帧 = $rawGap 帧，不是 $OverlapFrames 的整数倍（清单含未入片渲染，或漏了源段）" } else { '' }
+        $sbDriftNote = "DRIFT ⚠（分镜 $sbSegs 段 / $sbFrames 帧 vs 实片 $($rows.Count) 源段 / $actualFrames 帧，帧差 $deltaSb$extra$('')）"
     }
 }
 

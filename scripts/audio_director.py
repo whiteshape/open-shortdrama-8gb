@@ -180,34 +180,37 @@ EMOTION_TIER_PROFILES = {
         'cfg': 1.20,
         'tempo_f': 1.00,
         'tempo_m': 0.90,
-        'female_inst': '自然生活对话，语气平稳克制，句末留出自然呼吸收尾。',
-        'male_inst': 'Natural everyday calm conversational delivery with relaxed breathy ending.',
+        'female_delivery': '自然生活对话，语气平稳克制，句末留出自然呼吸收尾。',
+        'male_delivery': 'Natural everyday calm conversational delivery with relaxed breathy ending.',
     },
     'dialogue': {
         'use_default_base': False,
         'cfg': 1.72,
         'tempo_f': 1.04,
         'tempo_m': 0.92,
-        'female_inst': _FEMALE_TIMBRE_LOCK + ' 情绪自然饱满有温度的影视对话表演，声音放开不压抑，音调带生动起伏与真实呼吸感，语速紧凑自然，不冷淡不平淡。',
-        'male_inst': _MALE_TIMBRE_LOCK + ' Warm, emotionally present cinema dialogue with genuine inflection and steady pacing.',
+        'female_delivery': '情绪自然饱满有温度的影视对话表演，声音放开不压抑，音调带生动起伏与真实呼吸感，语速紧凑自然，不冷淡不平淡。',
+        'male_delivery': 'Warm, emotionally present cinema dialogue with genuine inflection and steady pacing.',
     },
     'climax_a': {
         'use_default_base': False,
         'cfg': 1.86,
         'tempo_f': 1.05,
         'tempo_m': 0.92,
-        'female_inst': _FEMALE_TIMBRE_LOCK + ' 戏剧高潮动情时的炽热饱满倾诉，在原本清冷声线上让情绪彻底饱满滚烫起来，真声带自然微颤与气息感，前半句音调自然顺滑微微抬起，后半句声音发软自然回落，尾音温热散开。',
-        'male_inst': _MALE_TIMBRE_LOCK + ' Deeply passionate intimate pleading with natural warmth and subtle vocal tremor, rising earnestly in the first half and softening gently at the end.',
+        'female_delivery': '戏剧高潮动情时的炽热饱满倾诉，在原本清冷声线上让情绪彻底饱满滚烫起来，真声带自然微颤与气息感，前半句音调自然顺滑微微抬起，后半句声音发软自然回落，尾音温热散开。',
+        'male_delivery': 'Deeply passionate intimate pleading with natural warmth and subtle vocal tremor, rising earnestly in the first half and softening gently at the end.',
     },
     'climax_b': {
         'use_default_base': False,
         'cfg': 1.98,
         'tempo_f': 1.06,
         'tempo_m': 0.93,
-        'female_inst': _FEMALE_TIMBRE_LOCK + ' 戏剧高潮瞬间的激烈动情与真挚爆发，声线依旧是本人真声但情绪极其饱满滚烫，带呼吸急促感和喉咙微颤，起音自然不突兀、前段情绪集中上扬饱满，后段力竭般发软回落收尾，绝不尖锐假声，绝不平淡。',
-        'male_inst': _MALE_TIMBRE_LOCK + ' Intense breathless intimate urgency preserving natural bright chest voice, rising in emotional heat then softening naturally at the end.',
+        'female_delivery': '戏剧高潮瞬间的激烈动情与真挚爆发，声线依旧是本人真声但情绪极其饱满滚烫，带呼吸急促感和喉咙微颤，起音自然不突兀、前段情绪集中上扬饱满，后段力竭般发软回落收尾，绝不尖锐假声，绝不平淡。',
+        'male_delivery': 'Intense breathless intimate urgency preserving natural bright chest voice, rising in emotional heat then softening naturally at the end.',
     },
 }
+for _tp in EMOTION_TIER_PROFILES.values():
+    _tp['female_inst'] = _tp['female_delivery'] if _tp['use_default_base'] else f"{_FEMALE_TIMBRE_LOCK} {_tp['female_delivery']}"
+    _tp['male_inst'] = _tp['male_delivery'] if _tp['use_default_base'] else f"{_MALE_TIMBRE_LOCK} {_tp['male_delivery']}"
 
 
 def normalize_tier_and_instruction(raw_tier: str, raw_inst: str):
@@ -227,9 +230,21 @@ def normalize_tier_and_instruction(raw_tier: str, raw_inst: str):
 
 
 def resolve_cue_synthesis_params(cue: dict, vmeta: dict):
-    """Return effective (full_inst, cfg_scale, base_tempo, applied_tier) for a cue."""
+    """Return effective (full_inst, cfg_scale, base_tempo, applied_tier) for a cue.
+
+    Supports arbitrary multi-character voices via optional voices.json fields:
+      - gender: 'male' | 'female' (avoids guessing from voice name)
+      - timbre_lock: custom per-character voice-preservation prompt
+      - tier_overrides: {tier: {instruction?, delivery?, cfg_scale?|cfg?, tempo?, use_default_base?}}
+    """
+    vmeta = vmeta or {}
     vname = str(cue.get('voice', '')).lower()
-    is_male = ('male' in vname) and ('female' not in vname)
+    gender = str(vmeta.get('gender', '')).strip().lower()
+    if gender in ('male', 'female'):
+        is_male = (gender == 'male')
+    else:
+        is_male = ('male' in vname) and ('female' not in vname)
+
     tier, user_inst = normalize_tier_and_instruction(str(cue.get('tier', '')), str(cue.get('instruction', '')))
     base_inst = vmeta.get('default_instruction', '自然生活对话，清晰克制，不要播音腔，句末自然呼吸收尾。')
     cfg_default = float(vmeta.get('cfg_scale', 1.15))
@@ -237,13 +252,39 @@ def resolve_cue_synthesis_params(cue: dict, vmeta: dict):
 
     if tier and tier in EMOTION_TIER_PROFILES:
         tp = EMOTION_TIER_PROFILES[tier]
-        tier_inst = tp['male_inst'] if is_male else tp['female_inst']
-        if tp['use_default_base']:
-            full_inst = f'{base_inst} {user_inst}'.strip() if user_inst else base_inst
+        all_ovr = vmeta.get('tier_overrides')
+        tier_ovr = all_ovr.get(tier) if isinstance(all_ovr, dict) else None
+        if not isinstance(tier_ovr, dict):
+            tier_ovr = {}
+
+        use_default_base = bool(tier_ovr.get('use_default_base', tp['use_default_base']))
+        if tier_ovr.get('instruction'):
+            tier_base = str(tier_ovr['instruction']).strip()
+        elif use_default_base:
+            tier_base = base_inst
         else:
-            full_inst = f'{tier_inst} {user_inst}'.strip() if user_inst else tier_inst
-        cfg_val = float(cue['cfg_scale']) if cue.get('cfg_scale') is not None else float(tp['cfg'])
-        tempo_val = float(cue['tempo']) if cue.get('tempo') is not None else float(tp['tempo_m'] if is_male else tp['tempo_f'])
+            custom_lock = str(vmeta.get('timbre_lock') or '').strip()
+            timbre_lock = custom_lock if custom_lock else (_MALE_TIMBRE_LOCK if is_male else _FEMALE_TIMBRE_LOCK)
+            delivery = str(tier_ovr.get('delivery') or (tp['male_delivery'] if is_male else tp['female_delivery'])).strip()
+            tier_base = f'{timbre_lock} {delivery}'.strip()
+
+        full_inst = f'{tier_base} {user_inst}'.strip() if user_inst else tier_base
+
+        ovr_cfg = tier_ovr.get('cfg_scale') if tier_ovr.get('cfg_scale') is not None else tier_ovr.get('cfg')
+        if cue.get('cfg_scale') is not None:
+            cfg_val = float(cue['cfg_scale'])
+        elif ovr_cfg is not None:
+            cfg_val = float(ovr_cfg)
+        else:
+            cfg_val = float(tp['cfg'])
+
+        if cue.get('tempo') is not None:
+            tempo_val = float(cue['tempo'])
+        elif tier_ovr.get('tempo') is not None:
+            tempo_val = float(tier_ovr['tempo'])
+        else:
+            tempo_val = float(tp['tempo_m'] if is_male else tp['tempo_f'])
+
         return full_inst, cfg_val, tempo_val, tier
 
     full_inst = f'{base_inst} {user_inst}'.strip() if user_inst else base_inst
